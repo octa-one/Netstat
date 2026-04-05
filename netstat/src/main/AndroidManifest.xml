@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".internal.ui.NetstatActivity"
+            android:exported="false"
+            android:taskAffinity="aam.netstat.ui"
+            android:label="Netstat" />
+
+        <receiver
+            android:name=".internal.notification.NetstatActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="aam.netstat.ACTION_PAUSE" />
+                <action android:name="aam.netstat.ACTION_CLEAR" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

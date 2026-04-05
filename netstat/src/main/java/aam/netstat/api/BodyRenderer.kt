@@ -1,0 +1,11 @@
+package aam.netstat.api
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+interface BodyRenderer {
+    fun canRender(contentType: String, body: ByteArray): Boolean
+
+    @Composable
+    fun Render(body: ByteArray, modifier: Modifier)
+}

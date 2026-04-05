@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Netstat"
 include(":app")
- 
+include(":netstat")

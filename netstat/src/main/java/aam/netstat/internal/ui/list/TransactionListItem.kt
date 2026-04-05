@@ -1,0 +1,144 @@
+package aam.netstat.internal.ui.list
+
+import aam.netstat.internal.data.db.TransactionSummary
+import aam.netstat.internal.ui.theme.CodeFontFamily
+import aam.netstat.internal.ui.theme.StatusGray
+import aam.netstat.internal.ui.theme.StatusGreen
+import aam.netstat.internal.ui.theme.StatusRed
+import aam.netstat.internal.ui.theme.StatusYellow
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun TransactionListItem(
+    summary: TransactionSummary,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = summary.method ?: "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = CodeFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = statusColor(summary.statusCode),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = summary.path ?: summary.url ?: "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                summary.statusCode?.let { code ->
+                    Text(
+                        text = code.toString(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = CodeFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor(code),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                summary.durationMs?.let { ms ->
+                    Text(
+                        text = formatDuration(ms),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = summary.host ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val totalSize = (summary.requestSize ?: 0L) + (summary.responseSize ?: 0L)
+            if (totalSize > 0) {
+                Text(
+                    text = formatSize(totalSize),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        val tagList = summary.tagList()
+        if (tagList.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                tagList.forEach { tag ->
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+private fun statusColor(code: Int?): androidx.compose.ui.graphics.Color {
+    return when {
+        code == null -> StatusGray
+        code in 200..299 -> StatusGreen
+        code in 300..399 -> StatusYellow
+        code >= 400 -> StatusRed
+        else -> StatusGray
+    }
+}
+
+internal fun formatDuration(ms: Long): String = when {
+    ms < 1000 -> "${ms}ms"
+    ms < 60_000 -> "%.1fs".format(ms / 1000.0)
+    else -> "${ms / 60_000}m ${(ms % 60_000) / 1000}s"
+}
+
+internal fun formatSize(bytes: Long): String = when {
+    bytes < 1024 -> "${bytes}B"
+    bytes < 1024 * 1024 -> "%.1fKB".format(bytes / 1024.0)
+    else -> "%.1fMB".format(bytes / (1024.0 * 1024.0))
+}
