@@ -2,7 +2,7 @@ package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
-import aam.netstat.internal.ui.detail.json.SyntaxColors
+import aam.netstat.internal.ui.detail.highlightSearch
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -32,10 +32,11 @@ internal class XmlRenderer : BodyRenderer {
         val text = remember(body) { String(body, Charsets.UTF_8) }
         val isDark = isSystemInDarkTheme()
         val annotated = remember(text, isDark) { highlightXml(text, isDark) }
+        val highlighted = remember(annotated, params.searchQuery) { highlightSearch(annotated, params.searchQuery) }
 
         SelectionContainer {
             Text(
-                text = annotated,
+                text = highlighted,
                 fontFamily = CodeFontFamily,
                 fontSize = 12.sp,
                 modifier = modifier

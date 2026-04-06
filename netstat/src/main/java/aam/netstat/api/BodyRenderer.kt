@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 
 data class RenderParams(
     val lineBreak: Boolean = false,
+    val searchQuery: String? = null,
 )
 
 interface BodyRenderer {

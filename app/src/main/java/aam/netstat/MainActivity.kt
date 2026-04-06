@@ -97,6 +97,14 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        DemoButton("GET xml") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                client.newCall(
+                    Request.Builder().url("https://gist.githubusercontent.com/ccontavalli/1291615/raw/5b44c8150f8cc181b7c51d498d470d2639ec8ea9/test.xsl").build()
+                ).execute().close()
+            }
+        }
+
         DemoButton("POST /posts (create)") {
             scope.launch(Dispatchers.IO + NoopHandler) {
                 Netstat.tag("write")

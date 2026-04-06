@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.json
 
 import aam.netstat.api.RenderParams
+import aam.netstat.internal.ui.detail.highlightSearch
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -109,17 +111,19 @@ internal fun JsonViewer(
                         .padding(start = (line.depth * 16).dp),
                 ) {
                     // Line number
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = CodeFontFamily,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier
-                            .width(40.dp)
-                            .padding(end = 8.dp),
-                    )
+                    DisableSelection {
+                        Text(
+                            text = "${index + 1}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = CodeFontFamily,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier
+                                .width(40.dp)
+                                .padding(end = 8.dp),
+                        )
+                    }
                     // Collapse indicator
                     if (line.isCollapsible) {
                         val isCollapsed = collapsed[line.nodeId] ?: false
@@ -130,7 +134,7 @@ internal fun JsonViewer(
                         )
                     }
                     Text(
-                        text = line.text,
+                        text = highlightSearch(line.text, params.searchQuery),
                         fontFamily = CodeFontFamily,
                         fontSize = 12.sp,
                     )

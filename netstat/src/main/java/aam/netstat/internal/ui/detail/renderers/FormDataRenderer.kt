@@ -2,6 +2,7 @@ package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
+import aam.netstat.internal.ui.detail.highlightSearch
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,7 +43,7 @@ internal class FormDataRenderer : BodyRenderer {
                 pairs.forEach { (key, value) ->
                     Row(modifier = Modifier.padding(vertical = 4.dp)) {
                         Text(
-                            text = key,
+                            text = highlightSearch(key, params.searchQuery),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = CodeFontFamily,
                             fontWeight = FontWeight.Bold,
@@ -51,7 +52,7 @@ internal class FormDataRenderer : BodyRenderer {
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = value,
+                            text = highlightSearch(value, params.searchQuery),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = CodeFontFamily,
                             modifier = Modifier.weight(0.6f),
