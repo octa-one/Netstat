@@ -2,6 +2,7 @@ package aam.netstat.internal.ui.detail
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.Netstat
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.detail.renderers.FormDataRenderer
 import aam.netstat.internal.ui.detail.renderers.HexRenderer
 import aam.netstat.internal.ui.detail.renderers.ImageRenderer
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +65,7 @@ internal fun BodySection(
         return
     }
 
+    var lineBreak by remember { mutableStateOf(false) }
     var showRaw by remember { mutableStateOf(false) }
     var rendererOverride by remember { mutableStateOf<String?>(null) }
 
@@ -68,8 +73,16 @@ internal fun BodySection(
         // Renderer controls
         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             FilterChip(
+                selected = lineBreak,
+                onClick = { lineBreak = !lineBreak },
+                label = { Text("Break") },
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
                 selected = showRaw,
-                onClick = { showRaw = !showRaw },
+                onClick = {
+                    showRaw = !showRaw
+                },
                 label = { Text("Raw") },
             )
             Spacer(Modifier.width(8.dp))
@@ -77,30 +90,43 @@ internal fun BodySection(
             var dropdownExpanded by remember { mutableStateOf(false) }
             Box {
                 FilterChip(
-                    selected = rendererOverride != null,
+                    selected = !showRaw,
                     onClick = { dropdownExpanded = true },
                     label = { Text(rendererOverride ?: "Auto") },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = null
+                        )
+                    }
                 )
-                DropdownMenu(expanded = dropdownExpanded, onDismissRequest = { dropdownExpanded = false }) {
+                DropdownMenu(
+                    expanded = dropdownExpanded,
+                    onDismissRequest = { dropdownExpanded = false }
+                ) {
                     DropdownMenuItem(text = { Text("Auto") }, onClick = {
                         rendererOverride = null
                         dropdownExpanded = false
+                        showRaw = false
                     })
                     listOf("JSON", "Image", "XML/HTML", "Plain Text", "Hex", "Form Data").forEach { name ->
                         DropdownMenuItem(text = { Text(name) }, onClick = {
                             rendererOverride = name
                             dropdownExpanded = false
+                            showRaw = false
                         })
                     }
                 }
             }
         }
 
+        val renderParams = RenderParams(lineBreak = lineBreak)
+
         if (showRaw || bodySize > SIZE_THRESHOLD) {
             // Virtualized plain text for raw view or large bodies
             val file = remember(bodyRef) { getBodyFile(bodyRef) }
             if (file != null) {
-                VirtualizedBodyViewer(file = file)
+                VirtualizedBodyViewer(file = file, params = renderParams)
             } else {
                 Text("Body file not found", modifier = Modifier.padding(16.dp))
             }
@@ -116,10 +142,10 @@ internal fun BodySection(
                     allRenderers.firstOrNull { it.canRender(ct, bytes) }
                 }
                 if (renderer != null) {
-                    renderer.Render(body = bytes, modifier = Modifier.fillMaxSize())
+                    renderer.Render(body = bytes, params = renderParams, modifier = Modifier.fillMaxSize())
                 } else {
                     // Fallback to plain text
-                    PlainTextRenderer().Render(body = bytes, modifier = Modifier.fillMaxSize())
+                    PlainTextRenderer().Render(body = bytes, params = renderParams, modifier = Modifier.fillMaxSize())
                 }
             } else {
                 Text("Body file not found", modifier = Modifier.padding(16.dp))

@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail.json
 
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +38,7 @@ private sealed class ParseResult {
 @Composable
 internal fun JsonViewer(
     body: ByteArray,
+    params: RenderParams,
     modifier: Modifier = Modifier,
 ) {
     val isDark = isSystemInDarkTheme()
@@ -93,7 +95,7 @@ internal fun JsonViewer(
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()
-                .horizontalScroll(rememberScrollState()),
+                .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) },
         ) {
             itemsIndexed(lines, key = { _, line -> line.nodeId + line.depth }) { index, line ->
                 Row(

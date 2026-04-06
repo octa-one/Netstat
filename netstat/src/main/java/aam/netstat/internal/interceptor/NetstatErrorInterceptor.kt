@@ -9,6 +9,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.Headers
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -40,14 +41,23 @@ internal class NetstatErrorInterceptor(
 
         if (networkInterceptor.shouldSkip(request)) return chain.proceed(request)
 
-        // Capture tags on the caller's thread (ThreadLocal) and attach to the request
-        // so the network interceptor (which runs on OkHttp's internal thread) can read them.
+        // Capture request and tags on the caller's thread (ThreadLocal)
         val callerTags = Netstat.getCurrentTags()
-        val taggedRequest = if (callerTags.isNotEmpty()) {
-            request.newBuilder().tag(NetstatTags::class.java, NetstatTags(callerTags)).build()
-        } else {
-            request
+        val netstatRequest = captureRequest(request)
+
+        // Save in-progress transaction before the network call
+        val transactionId = try {
+            runBlocking { repository.saveInProgressTransaction(netstatRequest) }
+        } catch (_: Exception) {
+            // If DB write fails, fall back to original behavior (no in-progress tracking)
+            return proceedWithoutTracking(chain, request, callerTags)
         }
+
+        // Attach transactionId and caller tags to the request for the network interceptor
+        val taggedRequest = request.newBuilder()
+            .tag(NetstatTags::class.java, NetstatTags(callerTags))
+            .tag(NetstatTransactionId::class.java, NetstatTransactionId(transactionId))
+            .build()
 
         val startMs = SystemClock.elapsedRealtime()
         val response: Response
@@ -55,25 +65,40 @@ internal class NetstatErrorInterceptor(
             response = chain.proceed(taggedRequest)
         } catch (e: IOException) {
             val durationMs = SystemClock.elapsedRealtime() - startMs
-            logError(request, durationMs, e)
+            completeWithError(transactionId, netstatRequest, durationMs, e, callerTags)
             throw e
         }
 
         // If networkResponse is null, the response was served entirely from cache —
-        // the network interceptor never fired, so we need to log it here.
+        // the network interceptor never fired, so we need to complete it here.
         if (response.networkResponse == null) {
             val durationMs = SystemClock.elapsedRealtime() - startMs
-            return logCachedResponse(request, response, durationMs)
+            return completeCachedResponse(transactionId, netstatRequest, response, durationMs, callerTags)
         }
 
-        // Network response — the network interceptor already logged it
+        // Network response — the network interceptor will complete it
         return response
     }
 
-    private fun logError(request: okhttp3.Request, durationMs: Long, e: IOException) {
-        val netstatRequest = captureRequest(request)
-        val tags = Netstat.getCurrentTags() +
-            networkInterceptor.evaluateTagRules(netstatRequest, null)
+    private fun proceedWithoutTracking(
+        chain: Interceptor.Chain,
+        request: okhttp3.Request,
+        callerTags: List<String>,
+    ): Response {
+        val taggedRequest = if (callerTags.isNotEmpty()) {
+            request.newBuilder().tag(NetstatTags::class.java, NetstatTags(callerTags)).build()
+        } else request
+        return chain.proceed(taggedRequest)
+    }
+
+    private fun completeWithError(
+        transactionId: Long,
+        netstatRequest: NetstatRequest,
+        durationMs: Long,
+        e: IOException,
+        callerTags: List<String>,
+    ) {
+        val tags = callerTags + networkInterceptor.evaluateTagRules(netstatRequest, null)
 
         scope.launch {
             try {
@@ -84,8 +109,8 @@ internal class NetstatErrorInterceptor(
                     contentType = null,
                     durationMs = durationMs,
                 )
-                repository.saveHttpTransaction(
-                    netstatRequest, emptyResponse, tags,
+                repository.completeHttpTransaction(
+                    transactionId, netstatRequest, emptyResponse, tags,
                     errorType = e.javaClass.simpleName,
                     errorMessage = e.message,
                 )
@@ -99,12 +124,13 @@ internal class NetstatErrorInterceptor(
         }
     }
 
-    private fun logCachedResponse(
-        request: okhttp3.Request,
+    private fun completeCachedResponse(
+        transactionId: Long,
+        netstatRequest: NetstatRequest,
         response: Response,
         durationMs: Long,
+        callerTags: List<String>,
     ): Response {
-        val netstatRequest = captureRequest(request)
         val responseBodyBytes = readResponseBody(response)
         val contentType = response.header("Content-Type")
 
@@ -116,14 +142,14 @@ internal class NetstatErrorInterceptor(
             durationMs = durationMs,
         )
 
-        val tags = Netstat.getCurrentTags() +
+        val tags = callerTags +
             networkInterceptor.evaluateTagRules(netstatRequest, null) +
             networkInterceptor.evaluateTagRules(netstatRequest, netstatResponse)
 
         scope.launch {
             try {
-                repository.saveHttpTransaction(
-                    netstatRequest, netstatResponse, tags.distinct(),
+                repository.completeHttpTransaction(
+                    transactionId, netstatRequest, netstatResponse, tags.distinct(),
                 )
                 notificationCallback?.invoke(
                     repository.getTransactionCount().toLong(),

@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +28,7 @@ internal class FormDataRenderer : BodyRenderer {
     }
 
     @Composable
-    override fun Render(body: ByteArray, modifier: Modifier) {
+    override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
         val text = remember(body) { String(body, Charsets.UTF_8) }
         val pairs = remember(text) { parseFormData(text) }
 

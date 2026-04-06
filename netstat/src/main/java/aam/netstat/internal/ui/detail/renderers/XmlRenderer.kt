@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.detail.json.SyntaxColors
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.horizontalScroll
@@ -27,7 +28,7 @@ internal class XmlRenderer : BodyRenderer {
     }
 
     @Composable
-    override fun Render(body: ByteArray, modifier: Modifier) {
+    override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
         val text = remember(body) { String(body, Charsets.UTF_8) }
         val isDark = isSystemInDarkTheme()
         val annotated = remember(text, isDark) { highlightXml(text, isDark) }
@@ -40,7 +41,7 @@ internal class XmlRenderer : BodyRenderer {
                 modifier = modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
+                    .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) }
                     .padding(16.dp),
             )
         }

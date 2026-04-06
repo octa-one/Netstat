@@ -166,6 +166,25 @@ internal object PreviewData {
         errorMessage = null,
     )
 
+    val summaryInProgress = TransactionSummary(
+        id = 5L,
+        type = "http",
+        timestamp = System.currentTimeMillis(),
+        status = "in_progress",
+        method = "POST",
+        url = "https://api.example.com/v1/upload",
+        host = "api.example.com",
+        path = "/v1/upload",
+        statusCode = null,
+        requestSize = 4096L,
+        responseSize = null,
+        durationMs = null,
+        contentType = null,
+        tags = null,
+        errorType = null,
+        errorMessage = null,
+    )
+
     val summaryFailed = TransactionSummary(
         id = 4L,
         type = "http",

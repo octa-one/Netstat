@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
+import aam.netstat.api.RenderParams
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,7 @@ internal class ImageRenderer : BodyRenderer {
     }
 
     @Composable
-    override fun Render(body: ByteArray, modifier: Modifier) {
+    override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
         val bitmap = remember(body) { BitmapFactory.decodeByteArray(body, 0, body.size) }
         if (bitmap != null) {
             Column(modifier = modifier) {

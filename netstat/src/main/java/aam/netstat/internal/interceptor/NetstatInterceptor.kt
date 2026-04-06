@@ -34,6 +34,7 @@ internal class NetstatInterceptor(
         val netstatRequest = captureRequest(request)
         val callerTags = request.tag(NetstatTags::class.java)?.tags ?: Netstat.getCurrentTags()
         val tags = callerTags + evaluateTagRules(netstatRequest, null)
+        val transactionId = request.tag(NetstatTransactionId::class.java)?.id
 
         val startMs = SystemClock.elapsedRealtime()
         val response = chain.proceed(request)
@@ -60,7 +61,11 @@ internal class NetstatInterceptor(
         )
 
         val allTags = tags + evaluateTagRules(netstatRequest, netstatResponse) - tags.toSet()
-        saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
+        if (transactionId != null) {
+            completeTransactionAsync(transactionId, netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
+        } else {
+            saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
+        }
 
         // Rebuild response so the app can still read the body
         val newBody = (responseBodyBytes ?: ByteArray(0)).toResponseBody(response.body.contentType())
@@ -140,6 +145,31 @@ internal class NetstatInterceptor(
             val predicateMatch = rule.predicate?.invoke(request, response) ?: true
             pathMatch && methodMatch && statusMatch && predicateMatch
         }.map { it.tag }
+    }
+
+    private fun completeTransactionAsync(
+        transactionId: Long,
+        request: NetstatRequest,
+        response: NetstatResponse,
+        tags: List<String>,
+        tlsVersion: String?,
+        cipherSuite: String?,
+        certificateChain: String?,
+    ) {
+        scope.launch {
+            try {
+                repository.completeHttpTransaction(
+                    transactionId, request, response, tags, tlsVersion, cipherSuite,
+                    certificateChain = certificateChain,
+                )
+                notificationCallback?.invoke(
+                    repository.getTransactionCount().toLong(),
+                    repository.getErrorCount(),
+                )
+            } catch (_: Exception) {
+                // Don't crash the app for logging failures
+            }
+        }
     }
 
     private fun saveTransactionAsync(

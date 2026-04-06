@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -68,10 +69,11 @@ internal class LineIndex(val offsets: LongArray, val file: File) {
 @Composable
 internal fun VirtualizedBodyViewer(
     file: File,
+    params: RenderParams,
+    modifier: Modifier = Modifier,
     searchMatches: List<Int> = emptyList(),
     currentMatchIndex: Int = -1,
     lazyListState: LazyListState = rememberLazyListState(),
-    modifier: Modifier = Modifier,
 ) {
     val lineIndex = remember(file.absolutePath) { LineIndex.build(file) }
     val matchSet = remember(searchMatches) { searchMatches.toSet() }
@@ -81,7 +83,7 @@ internal fun VirtualizedBodyViewer(
             state = lazyListState,
             modifier = modifier
                 .fillMaxSize()
-                .horizontalScroll(rememberScrollState()),
+                .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) },
         ) {
             items(lineIndex.lineCount) { index ->
                 val lineText = remember(file.absolutePath, index) { lineIndex.readLine(index) }

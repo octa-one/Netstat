@@ -26,6 +26,97 @@ internal class TransactionRepository(
 ) {
     internal val dao get() = db.transactionDao()
 
+    suspend fun saveInProgressTransaction(request: NetstatRequest): Long {
+        val uri = URI(request.url)
+        val requestBodyRef = request.body?.let { bodyStorage.write(it) }
+        val requestPreview = BodyStorage.extractPreview(request.body)
+
+        val transactionId = dao.insertTransaction(
+            TransactionEntity(
+                type = "http",
+                timestamp = System.currentTimeMillis(),
+                status = "in_progress",
+            )
+        )
+
+        dao.insertHttpRequest(
+            HttpRequestEntity(
+                transactionId = transactionId,
+                method = request.method,
+                url = request.url,
+                host = uri.host ?: "",
+                path = uri.path ?: "",
+                scheme = uri.scheme ?: "",
+                headers = serializeHeaders(request.headers),
+                bodyRef = requestBodyRef,
+                bodyPreview = requestPreview,
+                contentType = request.contentType,
+                size = request.body?.size?.toLong() ?: 0L,
+            )
+        )
+
+        return transactionId
+    }
+
+    suspend fun completeHttpTransaction(
+        transactionId: Long,
+        request: NetstatRequest,
+        response: NetstatResponse,
+        tags: List<String>,
+        tlsVersion: String? = null,
+        cipherSuite: String? = null,
+        errorType: String? = null,
+        errorMessage: String? = null,
+        certificateChain: String? = null,
+    ) {
+        val responseBodyRef = response.body?.let { bodyStorage.write(it) }
+        val responsePreview = BodyStorage.extractPreview(response.body)
+        val requestHeaders = serializeHeaders(request.headers)
+        val responseHeaders = serializeHeaders(response.headers)
+        val status = when {
+            errorType != null -> "failed"
+            response.code >= 400 -> "error"
+            else -> "complete"
+        }
+
+        dao.updateTransactionStatus(transactionId, status)
+        if (errorType != null) {
+            dao.updateTransactionError(transactionId, errorType, errorMessage)
+        }
+
+        dao.insertHttpResponse(
+            HttpResponseEntity(
+                transactionId = transactionId,
+                statusCode = response.code,
+                headers = responseHeaders,
+                bodyRef = responseBodyRef,
+                bodyPreview = responsePreview,
+                contentType = response.contentType,
+                size = response.body?.size?.toLong() ?: 0L,
+                durationMs = response.durationMs,
+                tlsVersion = tlsVersion,
+                cipherSuite = cipherSuite,
+                certificateChain = certificateChain,
+            )
+        )
+
+        if (tags.isNotEmpty()) {
+            dao.insertTags(tags.map { TransactionTagEntity(transactionId, it) })
+        }
+
+        val requestPreview = BodyStorage.extractPreview(request.body)
+        dao.insertSearchContent(
+            TransactionSearchContent(
+                transactionId = transactionId,
+                url = request.url,
+                requestHeaders = requestHeaders,
+                responseHeaders = responseHeaders,
+                requestBodyPreview = requestPreview ?: "",
+                responseBodyPreview = responsePreview ?: "",
+            )
+        )
+    }
+
     suspend fun saveHttpTransaction(
         request: NetstatRequest,
         response: NetstatResponse,

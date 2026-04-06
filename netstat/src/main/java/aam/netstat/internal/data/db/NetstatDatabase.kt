@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         TransactionSearchFts::class,
         WebSocketFrameEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 internal abstract class NetstatDatabase : RoomDatabase() {

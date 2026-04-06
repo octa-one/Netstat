@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.detail.json.JsonViewer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -12,7 +13,7 @@ internal class JsonRenderer : BodyRenderer {
     }
 
     @Composable
-    override fun Render(body: ByteArray, modifier: Modifier) {
-        JsonViewer(body = body, modifier = modifier)
+    override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
+        JsonViewer(body = body, params = params, modifier = modifier)
     }
 }

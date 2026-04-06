@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
+import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +23,7 @@ internal class HexRenderer : BodyRenderer {
     }
 
     @Composable
-    override fun Render(body: ByteArray, modifier: Modifier) {
+    override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
         val lines = remember(body) { buildHexLines(body) }
         SelectionContainer {
             LazyColumn(

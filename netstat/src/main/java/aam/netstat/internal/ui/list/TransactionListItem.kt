@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +46,7 @@ internal fun TransactionListItem(
     searchQuery: String? = null,
 ) {
     val isFailed = summary.status == "failed"
+    val isInProgress = summary.status == "in_progress"
     val highlightColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)
 
     Column(
@@ -71,6 +74,7 @@ internal fun TransactionListItem(
                     fontWeight = FontWeight.Bold,
                     color = when {
                         isFailed -> StatusFailed
+                        isInProgress -> StatusGray
                         else -> statusColor(summary.statusCode)
                     },
                 )
@@ -84,6 +88,11 @@ internal fun TransactionListItem(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when {
+                    isInProgress -> CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                     isFailed -> Text(
                         text = summary.errorType ?: "Failed",
                         style = MaterialTheme.typography.bodySmall,
@@ -103,14 +112,16 @@ internal fun TransactionListItem(
                         Spacer(Modifier.width(8.dp))
                     }
                 }
-                summary.durationMs?.let { ms ->
-                    if (ms > 0) {
-                        if (!isFailed) Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = formatDuration(ms),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                if (!isInProgress) {
+                    summary.durationMs?.let { ms ->
+                        if (ms > 0) {
+                            if (!isFailed) Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = formatDuration(ms),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -212,6 +223,14 @@ private fun TransactionListItemPostPreview() {
 private fun TransactionListItem404Preview() {
     NetstatTheme {
         TransactionListItem(summary = PreviewData.summary404, onClick = {})
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun TransactionListItemInProgressPreview() {
+    NetstatTheme {
+        TransactionListItem(summary = PreviewData.summaryInProgress, onClick = {})
     }
 }
 

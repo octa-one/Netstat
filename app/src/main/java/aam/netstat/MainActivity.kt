@@ -149,7 +149,7 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
         DemoButton("Connection timeout") {
             scope.launch(Dispatchers.IO + NoopHandler) {
                 val timeoutClient = Netstat.configureOkHttp(OkHttpClient.Builder())
-                    .connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 timeoutClient.newCall(
                     Request.Builder().url("https://10.255.255.1/timeout").build()
