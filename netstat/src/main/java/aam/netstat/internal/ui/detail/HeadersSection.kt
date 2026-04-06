@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import org.json.JSONObject
 
 @Composable
 internal fun HeadersSection(
@@ -81,13 +80,5 @@ internal fun HeadersSection(
 }
 
 private fun parseHeaders(json: String): List<Pair<String, List<String>>> {
-    return try {
-        val obj = JSONObject(json)
-        obj.keys().asSequence().map { key ->
-            val arr = obj.getJSONArray(key)
-            key to (0 until arr.length()).map { arr.getString(it) }
-        }.toList()
-    } catch (e: Exception) {
-        emptyList()
-    }
+    return aam.netstat.internal.export.HeaderParser.parse(json)
 }

@@ -2,10 +2,12 @@ package aam.netstat.internal.ui.list
 
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.ui.theme.CodeFontFamily
+import aam.netstat.internal.ui.theme.StatusFailed
 import aam.netstat.internal.ui.theme.StatusGray
 import aam.netstat.internal.ui.theme.StatusGreen
 import aam.netstat.internal.ui.theme.StatusRed
 import aam.netstat.internal.ui.theme.StatusYellow
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,11 +35,27 @@ internal fun TransactionListItem(
     summary: TransactionSummary,
     onClick: () -> Unit,
 ) {
+    val isFailed = summary.status == "failed"
+    val isWebSocket = summary.type == "websocket"
+    val isFrame = summary.isFrame
+
+    val frameSentColor = androidx.compose.ui.graphics.Color(0xFF2196F3)
+    val frameReceivedColor = androidx.compose.ui.graphics.Color(0xFF4CAF50)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                when {
+                    isFailed -> Modifier.background(StatusFailed.copy(alpha = 0.06f))
+                    isFrame -> Modifier.background(
+                        (if (summary.status == "sent") frameSentColor else frameReceivedColor).copy(alpha = 0.04f)
+                    )
+                    else -> Modifier
+                }
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (isFrame) 32.dp else 16.dp, vertical = if (isFrame) 6.dp else 10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -49,41 +67,111 @@ internal fun TransactionListItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = summary.method ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = when {
+                        isFrame -> if (summary.status == "sent") "\u2191" else "\u2193"
+                        isWebSocket -> "WS"
+                        else -> summary.method ?: ""
+                    },
+                    style = if (isFrame) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     fontFamily = CodeFontFamily,
                     fontWeight = FontWeight.Bold,
-                    color = statusColor(summary.statusCode),
+                    color = when {
+                        isFrame -> if (summary.status == "sent") frameSentColor else frameReceivedColor
+                        isFailed -> StatusFailed
+                        isWebSocket -> wsStatusColor(summary.status)
+                        else -> statusColor(summary.statusCode)
+                    },
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = summary.path ?: summary.url ?: "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(Modifier.width(6.dp))
+                if (isFrame) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = (summary.method ?: "").uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = CodeFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = if (summary.status == "sent") frameSentColor else frameReceivedColor,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = summary.host?.let { "$it${summary.path ?: ""}" } ?: "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!summary.url.isNullOrBlank()) {
+                            Text(
+                                text = summary.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = CodeFontFamily,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = summary.path ?: summary.url ?: "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                summary.statusCode?.let { code ->
-                    Text(
-                        text = code.toString(),
-                        style = MaterialTheme.typography.bodyMedium,
+                when {
+                    isFrame -> {
+                        val size = summary.requestSize ?: 0L
+                        if (size > 0) {
+                            Text(
+                                text = formatSize(size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    isFailed -> Text(
+                        text = summary.errorType ?: "Failed",
+                        style = MaterialTheme.typography.bodySmall,
                         fontFamily = CodeFontFamily,
                         fontWeight = FontWeight.Bold,
-                        color = statusColor(code),
+                        color = StatusFailed,
+                        maxLines = 1,
                     )
-                    Spacer(Modifier.width(8.dp))
+                    isWebSocket -> Text(
+                        text = summary.status.uppercase(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = CodeFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = wsStatusColor(summary.status),
+                    )
+                    else -> summary.statusCode?.let { code ->
+                        Text(
+                            text = code.toString(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = CodeFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor(code),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                 }
                 summary.durationMs?.let { ms ->
-                    Text(
-                        text = formatDuration(ms),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (ms > 0) {
+                        if (!isFailed) Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = formatDuration(ms),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
-        Row(
+        if (!isFrame) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -105,7 +193,7 @@ internal fun TransactionListItem(
             }
         }
         val tagList = summary.tagList()
-        if (tagList.isNotEmpty()) {
+        if (!isFrame && tagList.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -119,6 +207,19 @@ internal fun TransactionListItem(
         }
     }
     HorizontalDivider()
+}
+
+private val WsOpenColor = androidx.compose.ui.graphics.Color(0xFF2196F3)
+
+private fun wsStatusColor(status: String): androidx.compose.ui.graphics.Color {
+    return when (status) {
+        "open" -> WsOpenColor
+        "connecting" -> StatusYellow
+        "closing" -> StatusYellow
+        "closed" -> StatusGray
+        "failed" -> StatusFailed
+        else -> StatusGray
+    }
 }
 
 private fun statusColor(code: Int?): androidx.compose.ui.graphics.Color {

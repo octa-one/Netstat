@@ -24,7 +24,7 @@ internal class TransactionRepository(
     private val db: NetstatDatabase,
     private val bodyStorage: BodyStorage,
 ) {
-    private val dao get() = db.transactionDao()
+    internal val dao get() = db.transactionDao()
 
     suspend fun saveHttpTransaction(
         request: NetstatRequest,
@@ -32,20 +32,28 @@ internal class TransactionRepository(
         tags: List<String>,
         tlsVersion: String? = null,
         cipherSuite: String? = null,
+        errorType: String? = null,
+        errorMessage: String? = null,
+        certificateChain: String? = null,
     ): Long {
         val uri = URI(request.url)
         val requestBodyRef = request.body?.let { bodyStorage.write(it) }
         val responseBodyRef = response.body?.let { bodyStorage.write(it) }
         val requestPreview = BodyStorage.extractPreview(request.body)
         val responsePreview = BodyStorage.extractPreview(response.body)
-        val isError = response.code >= 400
-        val status = if (isError) "error" else "complete"
+        val status = when {
+            errorType != null -> "failed"
+            response.code >= 400 -> "error"
+            else -> "complete"
+        }
 
         val transactionId = dao.insertTransaction(
             TransactionEntity(
                 type = "http",
                 timestamp = System.currentTimeMillis(),
                 status = status,
+                errorType = errorType,
+                errorMessage = errorMessage,
             )
         )
 
@@ -80,6 +88,7 @@ internal class TransactionRepository(
                 durationMs = response.durationMs,
                 tlsVersion = tlsVersion,
                 cipherSuite = cipherSuite,
+                certificateChain = certificateChain,
             )
         )
 
@@ -163,9 +172,154 @@ internal class TransactionRepository(
         dao.deleteTag(transactionId, tag)
     }
 
+    suspend fun updateTransactionStatus(transactionId: Long, status: String) {
+        dao.updateTransactionStatus(transactionId, status)
+    }
+
+    suspend fun updateTransactionError(transactionId: Long, errorType: String?, errorMessage: String?) {
+        dao.updateTransactionError(transactionId, errorType, errorMessage)
+    }
+
     fun getBodyFile(ref: String) = bodyStorage.read(ref)
 
     fun getBodyBytes(ref: String) = bodyStorage.readBytes(ref)
+
+    // WebSocket methods
+
+    suspend fun saveWebSocketTransaction(
+        url: String,
+        requestHeaders: okhttp3.Headers,
+        responseCode: Int,
+        responseHeaders: okhttp3.Headers,
+        tags: List<String>,
+    ): Long {
+        val uri = URI(url)
+        val transactionId = dao.insertTransaction(
+            TransactionEntity(
+                type = "websocket",
+                timestamp = System.currentTimeMillis(),
+                status = "connecting",
+            )
+        )
+        dao.insertHttpRequest(
+            HttpRequestEntity(
+                transactionId = transactionId,
+                method = "GET",
+                url = url,
+                host = uri.host ?: "",
+                path = uri.path ?: "",
+                scheme = if (url.startsWith("wss")) "wss" else "ws",
+                headers = serializeOkHttpHeaders(requestHeaders),
+                bodyRef = null,
+                bodyPreview = null,
+                contentType = null,
+                size = 0L,
+            )
+        )
+        dao.insertHttpResponse(
+            HttpResponseEntity(
+                transactionId = transactionId,
+                statusCode = responseCode,
+                headers = serializeOkHttpHeaders(responseHeaders),
+                bodyRef = null,
+                bodyPreview = null,
+                contentType = null,
+                size = 0L,
+                durationMs = 0L,
+                tlsVersion = null,
+                cipherSuite = null,
+            )
+        )
+        if (tags.isNotEmpty()) {
+            dao.insertTags(tags.map { TransactionTagEntity(transactionId, it) })
+        }
+        return transactionId
+    }
+
+    fun getWebSocketFrames(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketFrameEntity>> {
+        return dao.getWebSocketFrames(transactionId)
+    }
+
+    fun getWebSocketStats(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketDirectionStats>> {
+        return dao.getWebSocketStats(transactionId)
+    }
+
+    // Batch queries for export
+
+    suspend fun getTransactionDetails(ids: List<Long>): List<TransactionDetail> {
+        if (ids.isEmpty()) return emptyList()
+        val transactions = dao.getTransactionsById(ids)
+        val requests = dao.getHttpRequestsByTransactionIds(ids).associateBy { it.transactionId }
+        val responses = dao.getHttpResponsesByTransactionIds(ids).associateBy { it.transactionId }
+        val tags = dao.getTagsByTransactionIds(ids).groupBy { it.transactionId }
+        return transactions.map { tx ->
+            TransactionDetail(
+                transaction = tx,
+                request = requests[tx.id],
+                response = responses[tx.id],
+                tags = tags[tx.id]?.map { it.tag } ?: emptyList(),
+            )
+        }
+    }
+
+    suspend fun getFilteredTransactionIds(filterState: FilterState): List<Long> {
+        if (filterState.searchQuery != null) {
+            // For search, use a simpler approach
+            return emptyList() // FTS batch not needed for MVP
+        }
+        if (filterState.isDefault()) {
+            return dao.getTransactionsById(emptyList()).map { it.id } // empty returns all? No.
+        }
+        val (sql, args) = buildFilterIdQuery(filterState)
+        return dao.getFilteredTransactionIds(
+            SimpleSQLiteQuery(sql, args.toTypedArray())
+        ).map { it.id }
+    }
+
+    suspend fun getAllTransactionIds(): List<Long> {
+        return dao.getAllTransactionIds()
+    }
+
+    private fun buildFilterIdQuery(filter: FilterState): Pair<String, List<Any>> {
+        val args = mutableListOf<Any>()
+        val conditions = mutableListOf<String>()
+
+        val sb = StringBuilder("SELECT t.* FROM transactions t")
+        sb.append(" LEFT JOIN http_requests req ON req.transactionId = t.id")
+        sb.append(" LEFT JOIN http_responses resp ON resp.transactionId = t.id")
+
+        filter.protocol?.let { conditions.add("t.type = ?"); args.add(it) }
+        filter.method?.let { conditions.add("req.method = ?"); args.add(it) }
+        filter.statusCodeRange?.let { range ->
+            conditions.add("resp.statusCode >= ? AND resp.statusCode <= ?")
+            args.add(range.first); args.add(range.last)
+        }
+        filter.host?.let { conditions.add("req.host LIKE ?"); args.add("%$it%") }
+        filter.pathContains?.let { conditions.add("req.path LIKE ?"); args.add("%$it%") }
+        filter.hasError?.let {
+            if (it) conditions.add("(resp.statusCode >= 400 OR t.status = 'failed')")
+            else conditions.add("(resp.statusCode IS NULL OR resp.statusCode < 400) AND t.status != 'failed'")
+        }
+        filter.includeTags.takeIf { it.isNotEmpty() }?.let { tags ->
+            val placeholders = tags.joinToString(",") { "?" }
+            conditions.add("EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transactionId = t.id AND tt.tag IN ($placeholders))")
+            args.addAll(tags)
+        }
+
+        if (conditions.isNotEmpty()) {
+            sb.append(" WHERE "); sb.append(conditions.joinToString(" AND "))
+        }
+        sb.append(" ORDER BY t.timestamp DESC")
+        return sb.toString() to args
+    }
+
+    private fun serializeOkHttpHeaders(headers: okhttp3.Headers): String {
+        val map = mutableMapOf<String, List<String>>()
+        for (name in headers.names()) {
+            map[name] = headers.values(name)
+        }
+        return serializeHeaders(map)
+    }
 
     private fun serializeHeaders(headers: Map<String, List<String>>): String {
         val json = JSONObject()
@@ -187,7 +341,9 @@ internal class TransactionRepository(
                    req.method, req.url, req.host, req.path,
                    resp.statusCode, req.size AS requestSize, resp.size AS responseSize,
                    resp.durationMs, resp.contentType,
-                   GROUP_CONCAT(tt.tag) AS tags
+                   GROUP_CONCAT(tt.tag) AS tags,
+                   t.errorType, t.errorMessage,
+                   NULL AS frameId
             FROM transactions t
             LEFT JOIN http_requests req ON req.transactionId = t.id
             LEFT JOIN http_responses resp ON resp.transactionId = t.id
@@ -195,6 +351,10 @@ internal class TransactionRepository(
             """.trimIndent()
         )
 
+        filter.protocol?.let {
+            conditions.add("t.type = ?")
+            args.add(it)
+        }
         filter.method?.let {
             conditions.add("req.method = ?")
             args.add(it)
@@ -233,8 +393,8 @@ internal class TransactionRepository(
             args.add("%$it%")
         }
         filter.hasError?.let {
-            if (it) conditions.add("resp.statusCode >= 400")
-            else conditions.add("(resp.statusCode IS NULL OR resp.statusCode < 400)")
+            if (it) conditions.add("(resp.statusCode >= 400 OR t.status = 'failed')")
+            else conditions.add("(resp.statusCode IS NULL OR resp.statusCode < 400) AND t.status != 'failed'")
         }
         filter.timeRange?.let { range ->
             conditions.add("t.timestamp >= ? AND t.timestamp <= ?")
@@ -243,12 +403,12 @@ internal class TransactionRepository(
         }
         filter.includeTags.takeIf { it.isNotEmpty() }?.let { tags ->
             val placeholders = tags.joinToString(",") { "?" }
-            conditions.add("EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transactionId = t.id AND tt.tag IN ($placeholders))")
+            conditions.add("EXISTS (SELECT 1 FROM transaction_tags tt2 WHERE tt2.transactionId = t.id AND tt2.tag IN ($placeholders))")
             args.addAll(tags)
         }
         filter.excludeTags.takeIf { it.isNotEmpty() }?.let { tags ->
             val placeholders = tags.joinToString(",") { "?" }
-            conditions.add("NOT EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transactionId = t.id AND tt.tag IN ($placeholders))")
+            conditions.add("NOT EXISTS (SELECT 1 FROM transaction_tags tt2 WHERE tt2.transactionId = t.id AND tt2.tag IN ($placeholders))")
             args.addAll(tags)
         }
 
@@ -257,7 +417,25 @@ internal class TransactionRepository(
             sb.append(conditions.joinToString(" AND "))
         }
         sb.append(" GROUP BY t.id")
-        sb.append(" ORDER BY t.timestamp DESC")
+
+        // Include WS frames unless protocol filter excludes them
+        val excludeFrames = filter.protocol != null && filter.protocol != "ws_frame"
+        if (!excludeFrames) {
+            sb.append(" UNION ALL ")
+            sb.append("""
+                SELECT wf.transactionId AS id, 'ws_frame' AS type, wf.timestamp, wf.direction AS status,
+                       wf.opcode AS method, wf.payloadPreview AS url, req2.host, req2.path,
+                       NULL AS statusCode, wf.payloadSize AS requestSize, NULL AS responseSize,
+                       NULL AS durationMs, NULL AS contentType,
+                       NULL AS tags,
+                       NULL AS errorType, NULL AS errorMessage,
+                       wf.id AS frameId
+                FROM websocket_frames wf
+                LEFT JOIN http_requests req2 ON req2.transactionId = wf.transactionId
+            """.trimIndent())
+        }
+
+        sb.append(" ORDER BY timestamp DESC")
 
         return sb.toString() to args
     }

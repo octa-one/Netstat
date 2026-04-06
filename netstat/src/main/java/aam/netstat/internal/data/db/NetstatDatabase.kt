@@ -13,6 +13,7 @@ import androidx.room.RoomDatabase
         TransactionTagEntity::class,
         TransactionSearchContent::class,
         TransactionSearchFts::class,
+        WebSocketFrameEntity::class,
     ],
     version = 1,
     exportSchema = false,

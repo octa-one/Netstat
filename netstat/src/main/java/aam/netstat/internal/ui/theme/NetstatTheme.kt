@@ -12,6 +12,7 @@ internal val StatusGreen = Color(0xFF4CAF50)
 internal val StatusYellow = Color(0xFFFFC107)
 internal val StatusRed = Color(0xFFF44336)
 internal val StatusGray = Color(0xFF9E9E9E)
+internal val StatusFailed = Color(0xFFE65100)
 
 internal val CodeFontFamily = FontFamily.Monospace
 

@@ -1,6 +1,5 @@
 package aam.netstat.internal.ui.list
 
-import aam.netstat.api.Netstat
 import aam.netstat.internal.NetstatDelegateImpl
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope

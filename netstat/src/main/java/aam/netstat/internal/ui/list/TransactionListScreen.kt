@@ -10,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import aam.netstat.internal.ui.export.ExportSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +46,7 @@ internal fun TransactionListScreen(
     var isSearchVisible by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var showMoreFilters by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -82,6 +85,9 @@ internal fun TransactionListScreen(
                         IconButton(onClick = { isSearchVisible = true }) {
                             Icon(Icons.Default.Search, contentDescription = "Search")
                         }
+                        IconButton(onClick = { showExportSheet = true }) {
+                            Icon(Icons.Default.Share, contentDescription = "Export")
+                        }
                         IconButton(onClick = { viewModel.clearAll() }) {
                             Icon(Icons.Default.Delete, contentDescription = "Clear all")
                         }
@@ -115,7 +121,11 @@ internal fun TransactionListScreen(
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(
                         count = pagingItems.itemCount,
-                        key = { index -> pagingItems[index]?.id ?: index },
+                        key = { index ->
+                            val item = pagingItems[index]
+                            if (item?.frameId != null) "frame_${item.frameId}"
+                            else item?.id ?: index
+                        },
                     ) { index ->
                         pagingItems[index]?.let { summary ->
                             TransactionListItem(
@@ -137,6 +147,13 @@ internal fun TransactionListScreen(
                 showMoreFilters = false
             },
             onDismiss = { showMoreFilters = false },
+        )
+    }
+
+    if (showExportSheet) {
+        ExportSheet(
+            filterState = filterState,
+            onDismiss = { showExportSheet = false },
         )
     }
 }

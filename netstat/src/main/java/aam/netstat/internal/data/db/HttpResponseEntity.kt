@@ -24,4 +24,5 @@ internal data class HttpResponseEntity(
     val durationMs: Long,
     val tlsVersion: String?,
     val cipherSuite: String?,
+    val certificateChain: String? = null,
 )

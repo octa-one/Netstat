@@ -33,6 +33,33 @@ internal fun FilterChipBar(
             .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Protocol chip
+        var protocolExpanded by remember { mutableStateOf(false) }
+        val protocolLabel = when (filterState.protocol) {
+            "http" -> "HTTP"
+            "websocket" -> "WebSocket"
+            else -> "Protocol"
+        }
+        FilterChip(
+            selected = filterState.protocol != null,
+            onClick = { protocolExpanded = true },
+            label = { Text(protocolLabel) },
+        )
+        DropdownMenu(expanded = protocolExpanded, onDismissRequest = { protocolExpanded = false }) {
+            DropdownMenuItem(text = { Text("All") }, onClick = {
+                onFilterChanged(filterState.copy(protocol = null))
+                protocolExpanded = false
+            })
+            DropdownMenuItem(text = { Text("HTTP") }, onClick = {
+                onFilterChanged(filterState.copy(protocol = "http"))
+                protocolExpanded = false
+            })
+            DropdownMenuItem(text = { Text("WebSocket") }, onClick = {
+                onFilterChanged(filterState.copy(protocol = "websocket"))
+                protocolExpanded = false
+            })
+        }
+
         // Method chip
         var methodExpanded by remember { mutableStateOf(false) }
         FilterChip(

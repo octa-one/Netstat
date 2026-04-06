@@ -16,8 +16,6 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.GzipSource
-import java.io.IOException
-import java.nio.charset.Charset
 
 internal class NetstatInterceptor(
     private val repository: TransactionRepository,
@@ -37,19 +35,17 @@ internal class NetstatInterceptor(
         val tags = Netstat.getCurrentTags() + evaluateTagRules(netstatRequest, null)
 
         val startMs = SystemClock.elapsedRealtime()
-        val response: Response
-        try {
-            response = chain.proceed(request)
-        } catch (e: IOException) {
-            saveTransactionAsync(netstatRequest, null, tags, 0L, null, null)
-            throw e
-        }
-
+        val response = chain.proceed(request)
         val durationMs = SystemClock.elapsedRealtime() - startMs
 
-        // Extract TLS info if available
+        // Extract TLS info — available because this runs as a network interceptor
         val tlsVersion = chain.connection()?.protocol()?.toString()
         val cipherSuite = chain.connection()?.handshake()?.cipherSuite?.javaName
+        val certificateChain = try {
+            chain.connection()?.handshake()?.peerCertificates?.let {
+                CertificateSerializer.serialize(it)
+            }
+        } catch (_: Exception) { null }
 
         val responseBodyBytes = readResponseBody(response)
         val contentType = response.header("Content-Type")
@@ -63,10 +59,10 @@ internal class NetstatInterceptor(
         )
 
         val allTags = tags + evaluateTagRules(netstatRequest, netstatResponse) - tags.toSet()
-        saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), durationMs, tlsVersion, cipherSuite)
+        saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
 
         // Rebuild response so the app can still read the body
-        val newBody = (responseBodyBytes ?: ByteArray(0)).toResponseBody(response.body?.contentType())
+        val newBody = (responseBodyBytes ?: ByteArray(0)).toResponseBody(response.body.contentType())
         return response.newBuilder().body(newBody).build()
     }
 
@@ -92,9 +88,13 @@ internal class NetstatInterceptor(
     }
 
     private fun readResponseBody(response: Response): ByteArray? {
-        val body = response.body ?: return null
-        val source = body.source()
-        source.request(Long.MAX_VALUE)
+        val body = response.body
+        val source = try {
+            body.source()
+        } catch (_: IllegalStateException) {
+            return null
+        }
+        try { source.request(Long.MAX_VALUE) } catch (_: IllegalStateException) { return null }
         var buffer = source.buffer.clone()
 
         val encoding = response.header("Content-Encoding")
@@ -126,7 +126,7 @@ internal class NetstatInterceptor(
         return result
     }
 
-    private fun shouldSkip(request: Request): Boolean {
+    internal fun shouldSkip(request: Request): Boolean {
         val url = request.url
         val path = url.encodedPath
         val host = url.host
@@ -134,10 +134,10 @@ internal class NetstatInterceptor(
             config.skipDomains.any { it.containsMatchIn(host) }
     }
 
-    private fun evaluateTagRules(request: NetstatRequest, response: NetstatResponse?): List<String> {
+    internal fun evaluateTagRules(request: NetstatRequest, response: NetstatResponse?): List<String> {
         return config.tagRules.filter { rule ->
-            val pathMatch = rule.pathPattern?.let { it.containsMatchIn(request.url) } ?: true
-            val methodMatch = rule.method?.let { it.equals(request.method, ignoreCase = true) } ?: true
+            val pathMatch = rule.pathPattern?.containsMatchIn(request.url) ?: true
+            val methodMatch = rule.method?.equals(request.method, ignoreCase = true) ?: true
             val statusMatch = rule.statusCodeRange?.let { range ->
                 response?.code?.let { it in range } ?: false
             } ?: true
@@ -148,28 +148,23 @@ internal class NetstatInterceptor(
 
     private fun saveTransactionAsync(
         request: NetstatRequest,
-        response: NetstatResponse?,
+        response: NetstatResponse,
         tags: List<String>,
-        durationMs: Long,
         tlsVersion: String?,
         cipherSuite: String?,
+        certificateChain: String?,
     ) {
         scope.launch {
             try {
-                val resp = response ?: NetstatResponse(
-                    code = 0,
-                    headers = emptyMap(),
-                    body = null,
-                    contentType = null,
-                    durationMs = durationMs,
+                repository.saveHttpTransaction(
+                    request, response, tags, tlsVersion, cipherSuite,
+                    certificateChain = certificateChain,
                 )
-                val statusCode = resp.code
-                repository.saveHttpTransaction(request, resp, tags, tlsVersion, cipherSuite)
                 notificationCallback?.invoke(
                     repository.getTransactionCount().toLong(),
                     repository.getErrorCount(),
                 )
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Don't crash the app for logging failures
             }
         }

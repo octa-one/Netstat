@@ -9,4 +9,6 @@ internal data class TransactionEntity(
     val type: String,
     val timestamp: Long,
     val status: String,
+    val errorType: String? = null,
+    val errorMessage: String? = null,
 )

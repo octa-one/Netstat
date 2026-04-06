@@ -1,0 +1,122 @@
+package aam.netstat.internal.ui.overlay
+
+import aam.netstat.api.Netstat
+import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.ui.theme.StatusRed
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import kotlin.math.roundToInt
+
+@Composable
+internal fun BoxScope.NetstatBubble(
+    initialPosition: Offset?,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+
+    val dao = remember { NetstatDelegateImpl.repository.dao }
+    val requestCount by dao.observeTransactionCount().collectAsState(initial = 0)
+    val errorCount by dao.observeErrorCount().collectAsState(initial = 0)
+    val hasErrors = errorCount > 0
+
+    var offsetX by remember { mutableFloatStateOf(initialPosition?.x ?: Float.MAX_VALUE) }
+    var offsetY by remember { mutableFloatStateOf(initialPosition?.y ?: Float.MAX_VALUE) }
+    var initialized by remember { mutableStateOf(initialPosition != null) }
+    var showTooltip by remember { mutableStateOf(false) }
+
+    val bubbleSize = 48.dp
+    val bubbleSizePx = with(density) { bubbleSize.toPx() }
+
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .onGloballyPositioned { coordinates ->
+                if (!initialized) {
+                    val parent = coordinates.parentLayoutCoordinates?.size
+                    if (parent != null) {
+                        offsetX = parent.width - bubbleSizePx - with(density) { 16.dp.toPx() }
+                        offsetY = parent.height - bubbleSizePx - with(density) { 100.dp.toPx() }
+                        initialized = true
+                    }
+                }
+            }
+            .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+            .size(bubbleSize)
+            .shadow(6.dp, CircleShape)
+            .clip(CircleShape)
+            .background(if (hasErrors) StatusRed else MaterialTheme.colorScheme.primary)
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    offsetX += dragAmount.x
+                    offsetY += dragAmount.y
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { Netstat.show(context) },
+                    onLongPress = { showTooltip = true },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (requestCount > 99) "99+" else requestCount.toString(),
+            color = MaterialTheme.colorScheme.onPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+
+    if (showTooltip) {
+        Popup(
+            alignment = Alignment.TopStart,
+            offset = IntOffset(offsetX.roundToInt(), (offsetY - with(density) { 56.dp.toPx() }).roundToInt()),
+            onDismissRequest = { showTooltip = false },
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.inverseSurface, shape = MaterialTheme.shapes.small)
+            ) {
+                Text(
+                    text = "$requestCount requests" + if (errorCount > 0) ", $errorCount errors" else "",
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.Center).then(
+                        Modifier.background(MaterialTheme.colorScheme.inverseSurface, shape = MaterialTheme.shapes.small)
+                    ).let { it },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}

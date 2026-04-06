@@ -8,7 +8,10 @@ import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.NetstatDatabase
+import aam.netstat.internal.interceptor.NetstatErrorInterceptor
 import aam.netstat.internal.interceptor.NetstatInterceptor
+import aam.netstat.internal.interceptor.NetstatWebSocket
+import aam.netstat.internal.interceptor.NetstatWebSocketListener
 import aam.netstat.internal.notification.NetstatNotificationManager
 import android.content.Context
 import android.content.Intent
@@ -44,16 +47,47 @@ internal object NetstatDelegateImpl : NetstatDelegate {
     }
 
     override fun createInterceptor(): Interceptor {
+        return createNetworkInterceptor()
+    }
+
+    private fun createNetworkInterceptor(): NetstatInterceptor {
         return NetstatInterceptor(
             repository = repository,
             config = Netstat.config,
             scope = scope,
-            notificationCallback = { count, errors ->
-                if (Netstat.config.showNotification) {
-                    notificationManager.show(count.toInt(), errors)
-                }
-            },
+            notificationCallback = notifyCallback(),
         )
+    }
+
+    override fun createErrorInterceptor(): Interceptor {
+        val networkInterceptor = createNetworkInterceptor()
+        return NetstatErrorInterceptor(
+            repository = repository,
+            config = Netstat.config,
+            networkInterceptor = networkInterceptor,
+            scope = scope,
+            notificationCallback = notifyCallback(),
+        )
+    }
+
+    override fun configureOkHttp(builder: okhttp3.OkHttpClient.Builder): okhttp3.OkHttpClient.Builder {
+        val networkInterceptor = createNetworkInterceptor()
+        val errorInterceptor = NetstatErrorInterceptor(
+            repository = repository,
+            config = Netstat.config,
+            networkInterceptor = networkInterceptor,
+            scope = scope,
+            notificationCallback = notifyCallback(),
+        )
+        return builder
+            .addInterceptor(errorInterceptor)
+            .addNetworkInterceptor(networkInterceptor)
+    }
+
+    private fun notifyCallback(): suspend (Long, Int) -> Unit = { count, errors ->
+        if (Netstat.config.showNotification) {
+            notificationManager.show(count.toInt(), errors)
+        }
     }
 
     override fun logTransaction(request: NetstatRequest, response: NetstatResponse, tags: List<String>) {
@@ -81,5 +115,23 @@ internal object NetstatDelegateImpl : NetstatDelegate {
                 notificationManager.show(0, 0)
             }
         }
+    }
+
+    override fun wrapWebSocketListener(
+        listener: okhttp3.WebSocketListener,
+        tags: List<String>,
+    ): okhttp3.WebSocketListener {
+        return NetstatWebSocketListener(listener, repository, bodyStorage, scope, tags)
+    }
+
+    override fun newWebSocket(
+        client: okhttp3.OkHttpClient,
+        request: okhttp3.Request,
+        listener: okhttp3.WebSocketListener,
+        tags: List<String>,
+    ): okhttp3.WebSocket {
+        val netstatListener = NetstatWebSocketListener(listener, repository, bodyStorage, scope, tags)
+        val ws = client.newWebSocket(request, netstatListener)
+        return NetstatWebSocket(ws, netstatListener)
     }
 }
