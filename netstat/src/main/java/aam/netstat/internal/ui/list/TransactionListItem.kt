@@ -26,6 +26,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import aam.netstat.internal.ui.preview.PreviewData
@@ -37,8 +41,10 @@ import androidx.compose.ui.unit.dp
 internal fun TransactionListItem(
     summary: TransactionSummary,
     onClick: () -> Unit,
+    searchQuery: String? = null,
 ) {
     val isFailed = summary.status == "failed"
+    val highlightColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)
 
     Column(
         modifier = Modifier
@@ -59,7 +65,7 @@ internal fun TransactionListItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = summary.method ?: "",
+                    text = highlightText(summary.method ?: "", searchQuery, highlightColor),
                     style = MaterialTheme.typography.bodyMedium,
                     fontFamily = CodeFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -70,7 +76,7 @@ internal fun TransactionListItem(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = summary.path ?: summary.url ?: "",
+                    text = highlightText(summary.path ?: summary.url ?: "", searchQuery, highlightColor),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -114,7 +120,7 @@ internal fun TransactionListItem(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = summary.host ?: "",
+                text = highlightText(summary.host ?: "", searchQuery, highlightColor),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -145,6 +151,22 @@ internal fun TransactionListItem(
         }
     }
     HorizontalDivider()
+}
+
+private fun highlightText(text: String, query: String?, highlightColor: Color): AnnotatedString {
+    if (query.isNullOrBlank() || text.isBlank()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        val lowerText = text.lowercase()
+        val lowerQuery = query.lowercase()
+        var start = 0
+        while (true) {
+            val index = lowerText.indexOf(lowerQuery, start)
+            if (index < 0) break
+            addStyle(SpanStyle(background = highlightColor, fontWeight = FontWeight.Bold), index, index + query.length)
+            start = index + query.length
+        }
+    }
 }
 
 private fun statusColor(code: Int?): androidx.compose.ui.graphics.Color {

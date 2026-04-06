@@ -138,6 +138,7 @@ internal fun TransactionListScreen(
                                         onTransactionClick(summary.id)
                                     }
                                 },
+                                searchQuery = searchText.ifBlank { null },
                             )
                         }
                     }

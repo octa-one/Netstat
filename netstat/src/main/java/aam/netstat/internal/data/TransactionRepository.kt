@@ -116,7 +116,8 @@ internal class TransactionRepository(
 
     fun getFilteredTransactionsPaged(filterState: FilterState): PagingSource<Int, TransactionSummary> {
         if (filterState.searchQuery != null) {
-            return dao.searchTransactions(filterState.searchQuery)
+            val (sql, args) = buildSearchQuery(filterState.searchQuery)
+            return dao.getFilteredTransactionsPaged(SimpleSQLiteQuery(sql, args.toTypedArray()))
         }
         if (filterState.isDefault()) {
             return dao.getTransactionsPaged()
@@ -282,6 +283,31 @@ internal class TransactionRepository(
 
     suspend fun getAllTransactionIds(): List<Long> {
         return dao.getAllTransactionIds()
+    }
+
+    private fun buildSearchQuery(query: String): Pair<String, List<Any>> {
+        val like = "%$query%"
+        val args = mutableListOf<Any>(like, like, like, like, like, like, like, like)
+        val sql = """
+            SELECT t.id, t.type, t.timestamp, t.status,
+                   req.method, req.url, req.host, req.path,
+                   resp.statusCode, req.size AS requestSize, resp.size AS responseSize,
+                   resp.durationMs, resp.contentType,
+                   GROUP_CONCAT(tt.tag) AS tags,
+                   t.errorType, t.errorMessage,
+                   NULL AS frameId
+            FROM transactions t
+            LEFT JOIN http_requests req ON req.transactionId = t.id
+            LEFT JOIN http_responses resp ON resp.transactionId = t.id
+            LEFT JOIN transaction_tags tt ON tt.transactionId = t.id
+            LEFT JOIN transaction_search_content sc ON sc.transactionId = t.id
+            WHERE (req.url LIKE ? OR req.host LIKE ? OR req.path LIKE ? OR req.method LIKE ?
+                   OR sc.requestHeaders LIKE ? OR sc.responseHeaders LIKE ?
+                   OR sc.requestBodyPreview LIKE ? OR sc.responseBodyPreview LIKE ?)
+            GROUP BY t.id
+            ORDER BY t.timestamp DESC
+        """.trimIndent()
+        return sql to args
     }
 
     private fun buildFilterIdQuery(filter: FilterState): Pair<String, List<Any>> {
