@@ -57,4 +57,8 @@ dependencies {
 
     // OkHttp — compileOnly so consumer provides their own version
     compileOnly(libs.okhttp)
+
+    // Moshi — streaming JSON + codegen adapters
+    implementation(libs.moshi)
+    ksp(libs.moshi.codegen)
 }

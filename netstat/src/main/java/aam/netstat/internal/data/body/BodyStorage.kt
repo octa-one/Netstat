@@ -1,27 +1,20 @@
 package aam.netstat.internal.data.body
 
 import android.content.Context
+import okio.buffer
+import okio.sink
+import okio.source
 import java.io.File
-import java.io.InputStream
 import java.util.UUID
 
 internal class BodyStorage(context: Context) {
 
     private val dir = File(context.filesDir, "netstat_bodies").apply { mkdirs() }
 
-    fun write(inputStream: InputStream): String {
-        val ref = generateRef()
-        val file = File(dir, ref)
-        file.outputStream().buffered().use { out ->
-            inputStream.copyTo(out)
-        }
-        return ref
-    }
-
     fun write(bytes: ByteArray): String {
         val ref = generateRef()
         val file = File(dir, ref)
-        file.writeBytes(bytes)
+        file.sink().buffer().use { it.write(bytes) }
         return ref
     }
 
@@ -31,7 +24,8 @@ internal class BodyStorage(context: Context) {
     }
 
     fun readBytes(ref: String): ByteArray? {
-        return read(ref)?.readBytes()
+        val file = read(ref) ?: return null
+        return file.source().buffer().use { it.readByteArray() }
     }
 
     fun delete(ref: String) {

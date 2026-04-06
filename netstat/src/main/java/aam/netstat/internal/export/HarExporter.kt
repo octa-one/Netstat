@@ -1,13 +1,87 @@
 package aam.netstat.internal.export
 
+import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.data.db.HttpRequestEntity
+import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
 import android.util.Base64
-import org.json.JSONArray
-import org.json.JSONObject
+import com.squareup.moshi.JsonClass
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+@JsonClass(generateAdapter = true)
+internal data class HarRoot(val log: HarLog)
+
+@JsonClass(generateAdapter = true)
+internal data class HarLog(
+    val version: String = "1.2",
+    val creator: HarCreator,
+    val entries: List<HarEntry>,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class HarCreator(val name: String, val version: String)
+
+@JsonClass(generateAdapter = true)
+internal data class HarEntry(
+    val startedDateTime: String,
+    val time: Long,
+    val request: HarRequest,
+    val response: HarResponse,
+    val cache: Map<String, String> = emptyMap(),
+    val timings: HarTimings,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class HarRequest(
+    val method: String,
+    val url: String,
+    val httpVersion: String = "HTTP/1.1",
+    val headers: List<HarHeader>,
+    val queryString: List<String> = emptyList(),
+    val headersSize: Int = -1,
+    val bodySize: Long,
+    val postData: HarPostData? = null,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class HarResponse(
+    val status: Int,
+    val statusText: String = "",
+    val httpVersion: String = "HTTP/1.1",
+    val headers: List<HarHeader>,
+    val headersSize: Int = -1,
+    val bodySize: Long,
+    val content: HarContent,
+    val redirectURL: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+internal data class HarHeader(val name: String, val value: String)
+
+@JsonClass(generateAdapter = true)
+internal data class HarPostData(val mimeType: String, val text: String)
+
+@JsonClass(generateAdapter = true)
+internal data class HarContent(
+    val size: Long,
+    val mimeType: String,
+    val text: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class HarTimings(
+    val send: Long = -1,
+    val wait: Long = -1,
+    val receive: Long = -1,
+    val dns: Long = -1,
+    val connect: Long = -1,
+    val ssl: Long = -1,
+)
+
+private val harAdapter = NetstatJson.moshi.adapter(HarRoot::class.java).indent("  ")
 
 internal object HarExporter {
 
@@ -15,101 +89,66 @@ internal object HarExporter {
         transactions: List<TransactionDetail>,
         bodyResolver: (String) -> ByteArray?,
     ): String {
-        val har = JSONObject()
-        val log = JSONObject()
-        log.put("version", "1.2")
-        log.put("creator", JSONObject().put("name", "Netstat").put("version", "1.0"))
-        log.put("entries", buildEntries(transactions, bodyResolver))
-        har.put("log", log)
-        return har.toString(2)
-    }
-
-    private fun buildEntries(
-        transactions: List<TransactionDetail>,
-        bodyResolver: (String) -> ByteArray?,
-    ): JSONArray {
-        val entries = JSONArray()
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
-        for (detail in transactions) {
-            if (detail.transaction.type != "http") continue
-            val req = detail.request ?: continue
-            val resp = detail.response
-
-            val entry = JSONObject()
-            entry.put("startedDateTime", isoFormat.format(Date(detail.transaction.timestamp)))
-            entry.put("time", resp?.durationMs ?: 0)
-            entry.put("request", buildRequest(req, bodyResolver))
-            entry.put("response", buildResponse(resp, bodyResolver))
-            entry.put("cache", JSONObject())
-            entry.put("timings", JSONObject()
-                .put("send", -1)
-                .put("wait", resp?.durationMs ?: -1)
-                .put("receive", -1)
-                .put("dns", -1)
-                .put("connect", -1)
-                .put("ssl", -1))
-            entries.put(entry)
-        }
-        return entries
+        val entries = transactions
+            .filter { it.transaction.type == "http" && it.request != null }
+            .map { detail ->
+                val req = detail.request!!
+                HarEntry(
+                    startedDateTime = isoFormat.format(Date(detail.transaction.timestamp)),
+                    time = detail.response?.durationMs ?: 0,
+                    request = buildRequest(req, bodyResolver),
+                    response = buildResponse(detail.response, bodyResolver),
+                    timings = HarTimings(wait = detail.response?.durationMs ?: -1),
+                )
+            }
+        val har = HarRoot(
+            log = HarLog(
+                creator = HarCreator(name = "Netstat", version = "1.0"),
+                entries = entries,
+            )
+        )
+        return harAdapter.toJson(har)
     }
 
-    private fun buildRequest(
-        req: aam.netstat.internal.data.db.HttpRequestEntity,
-        bodyResolver: (String) -> ByteArray?,
-    ): JSONObject {
-        val obj = JSONObject()
-        obj.put("method", req.method)
-        obj.put("url", req.url)
-        obj.put("httpVersion", "HTTP/1.1")
-        obj.put("headers", headersToHar(req.headers))
-        obj.put("queryString", JSONArray())
-        obj.put("headersSize", -1)
-        obj.put("bodySize", req.size)
-        if (req.bodyRef != null) {
-            val bytes = bodyResolver(req.bodyRef)
-            if (bytes != null) {
-                val postData = JSONObject()
-                postData.put("mimeType", req.contentType ?: "application/octet-stream")
-                postData.put("text", tryDecodeText(bytes, req.contentType))
-                obj.put("postData", postData)
+    private fun buildRequest(req: HttpRequestEntity, bodyResolver: (String) -> ByteArray?): HarRequest {
+        val postData = req.bodyRef?.let { ref ->
+            bodyResolver(ref)?.let { bytes ->
+                HarPostData(
+                    mimeType = req.contentType ?: "application/octet-stream",
+                    text = tryDecodeText(bytes, req.contentType),
+                )
             }
         }
-        return obj
+        return HarRequest(
+            method = req.method,
+            url = req.url,
+            headers = headersToHar(req.headers),
+            bodySize = req.size,
+            postData = postData,
+        )
     }
 
-    private fun buildResponse(
-        resp: aam.netstat.internal.data.db.HttpResponseEntity?,
-        bodyResolver: (String) -> ByteArray?,
-    ): JSONObject {
-        val obj = JSONObject()
-        obj.put("status", resp?.statusCode ?: 0)
-        obj.put("statusText", "")
-        obj.put("httpVersion", "HTTP/1.1")
-        obj.put("headers", headersToHar(resp?.headers))
-        obj.put("headersSize", -1)
-        obj.put("bodySize", resp?.size ?: 0)
-        val content = JSONObject()
-        content.put("size", resp?.size ?: 0)
-        content.put("mimeType", resp?.contentType ?: "application/octet-stream")
-        if (resp?.bodyRef != null) {
-            val bytes = bodyResolver(resp.bodyRef)
-            if (bytes != null) {
-                content.put("text", tryDecodeText(bytes, resp.contentType))
-            }
+    private fun buildResponse(resp: HttpResponseEntity?, bodyResolver: (String) -> ByteArray?): HarResponse {
+        val bodyText = resp?.bodyRef?.let { ref ->
+            bodyResolver(ref)?.let { tryDecodeText(it, resp.contentType) }
         }
-        obj.put("content", content)
-        obj.put("redirectURL", "")
-        return obj
+        return HarResponse(
+            status = resp?.statusCode ?: 0,
+            headers = headersToHar(resp?.headers),
+            bodySize = resp?.size ?: 0,
+            content = HarContent(
+                size = resp?.size ?: 0,
+                mimeType = resp?.contentType ?: "application/octet-stream",
+                text = bodyText,
+            ),
+        )
     }
 
-    private fun headersToHar(headersJson: String?): JSONArray {
-        val arr = JSONArray()
-        HeaderParser.parseFlat(headersJson).forEach { (name, value) ->
-            arr.put(JSONObject().put("name", name).put("value", value))
-        }
-        return arr
+    private fun headersToHar(headersJson: String?): List<HarHeader> {
+        return HeaderParser.parseFlat(headersJson).map { (name, value) -> HarHeader(name, value) }
     }
 
     private fun tryDecodeText(bytes: ByteArray, contentType: String?): String {

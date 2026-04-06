@@ -174,12 +174,7 @@ internal class NetstatErrorInterceptor(
             }
         }
 
-        val size = buffer.size
-        return if (size > config.maxBodySize) {
-            buffer.readByteArray(config.maxBodySize)
-        } else {
-            buffer.readByteArray()
-        }
+        return buffer.readByteArray()
     }
 
     private fun redactHeaders(headers: Headers): Map<String, List<String>> {

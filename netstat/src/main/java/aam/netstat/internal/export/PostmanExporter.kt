@@ -1,9 +1,54 @@
 package aam.netstat.internal.export
 
+import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.TransactionDetail
-import org.json.JSONArray
-import org.json.JSONObject
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
 import java.util.UUID
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanCollection(
+    val info: PostmanInfo,
+    val item: List<PostmanItem>,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanInfo(
+    val name: String,
+    val schema: String,
+    @param:Json(name = "_postman_id") val postmanId: String,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanItem(
+    val name: String,
+    val request: PostmanRequest,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanRequest(
+    val method: String,
+    val header: List<PostmanHeader>,
+    val url: PostmanUrl,
+    val body: PostmanBody? = null,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanHeader(val key: String, val value: String)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanUrl(
+    val raw: String,
+    val protocol: String,
+    val host: List<String>,
+    val path: List<String>,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class PostmanBody(val mode: String = "raw", val raw: String)
+
+private val collectionAdapter = NetstatJson.moshi.adapter(PostmanCollection::class.java).indent("  ")
 
 internal object PostmanExporter {
 
@@ -11,58 +56,43 @@ internal object PostmanExporter {
         transactions: List<TransactionDetail>,
         bodyResolver: (String) -> ByteArray?,
     ): String {
-        val collection = JSONObject()
-        val info = JSONObject()
-        info.put("name", "Netstat Export")
-        info.put("schema", "https://schema.getpostman.com/json/collection/v2.1.0/collection.json")
-        info.put("_postman_id", UUID.randomUUID().toString())
-        collection.put("info", info)
+        val items = transactions
+            .filter { it.transaction.type == "http" && it.request != null }
+            .map { detail -> buildItem(detail.request!!, bodyResolver) }
 
-        val items = JSONArray()
-        for (detail in transactions) {
-            if (detail.transaction.type != "http") continue
-            val req = detail.request ?: continue
-            items.put(buildItem(detail, req, bodyResolver))
-        }
-        collection.put("item", items)
-        return collection.toString(2)
+        val collection = PostmanCollection(
+            info = PostmanInfo(
+                name = "Netstat Export",
+                schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+                postmanId = UUID.randomUUID().toString(),
+            ),
+            item = items,
+        )
+        return collectionAdapter.toJson(collection)
     }
 
-    private fun buildItem(
-        detail: TransactionDetail,
-        req: aam.netstat.internal.data.db.HttpRequestEntity,
-        bodyResolver: (String) -> ByteArray?,
-    ): JSONObject {
-        val item = JSONObject()
-        item.put("name", "${req.method} ${req.path}")
-
-        val request = JSONObject()
-        request.put("method", req.method)
-
-        val headers = JSONArray()
-        HeaderParser.parseFlat(req.headers).forEach { (name, value) ->
-            headers.put(JSONObject().put("key", name).put("value", value))
+    private fun buildItem(req: HttpRequestEntity, bodyResolver: (String) -> ByteArray?): PostmanItem {
+        val headers = HeaderParser.parseFlat(req.headers).map { (name, value) ->
+            PostmanHeader(key = name, value = value)
         }
-        request.put("header", headers)
-
-        val url = JSONObject()
-        url.put("raw", req.url)
-        url.put("protocol", req.scheme)
-        url.put("host", JSONArray().put(req.host))
-        url.put("path", JSONArray(req.path.split("/").filter { it.isNotEmpty() }))
-        request.put("url", url)
-
-        if (req.bodyRef != null) {
-            val bytes = bodyResolver(req.bodyRef)
-            if (bytes != null) {
-                val body = JSONObject()
-                body.put("mode", "raw")
-                body.put("raw", String(bytes, Charsets.UTF_8))
-                request.put("body", body)
+        val body = req.bodyRef?.let { ref ->
+            bodyResolver(ref)?.let { bytes ->
+                PostmanBody(raw = String(bytes, Charsets.UTF_8))
             }
         }
-
-        item.put("request", request)
-        return item
+        return PostmanItem(
+            name = "${req.method} ${req.path}",
+            request = PostmanRequest(
+                method = req.method,
+                header = headers,
+                url = PostmanUrl(
+                    raw = req.url,
+                    protocol = req.scheme,
+                    host = listOf(req.host),
+                    path = req.path.split("/").filter { it.isNotEmpty() },
+                ),
+                body = body,
+            ),
+        )
     }
 }

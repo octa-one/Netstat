@@ -12,12 +12,12 @@ import aam.netstat.internal.data.db.TransactionEntity
 import aam.netstat.internal.data.db.TransactionSearchContent
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.data.db.TransactionTagEntity
+import aam.netstat.internal.NetstatJson
 import aam.netstat.internal.ui.list.FilterState
 import androidx.paging.PagingSource
 import androidx.sqlite.db.SimpleSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import org.json.JSONObject
 import java.net.URI
 
 internal class TransactionRepository(
@@ -352,13 +352,7 @@ internal class TransactionRepository(
     }
 
     private fun serializeHeaders(headers: Map<String, List<String>>): String {
-        val json = JSONObject()
-        for ((key, values) in headers) {
-            val arr = org.json.JSONArray()
-            values.forEach { arr.put(it) }
-            json.put(key, arr)
-        }
-        return json.toString()
+        return NetstatJson.headersAdapter.toJson(headers)
     }
 
     private fun buildFilterQuery(filter: FilterState): Pair<String, List<Any>> {

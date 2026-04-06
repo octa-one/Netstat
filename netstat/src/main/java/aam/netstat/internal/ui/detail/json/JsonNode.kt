@@ -1,7 +1,7 @@
 package aam.netstat.internal.ui.detail.json
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.squareup.moshi.JsonReader
+import okio.Buffer
 
 internal sealed class JsonNode {
     data class ObjectNode(val entries: List<Pair<String, JsonNode>>) : JsonNode()
@@ -12,35 +12,47 @@ internal sealed class JsonNode {
     data object NullNode : JsonNode()
 
     companion object {
-        fun parse(json: String): JsonNode {
-            val trimmed = json.trim()
-            return when {
-                trimmed.startsWith("{") -> parseObject(JSONObject(trimmed))
-                trimmed.startsWith("[") -> parseArray(JSONArray(trimmed))
-                else -> StringNode(trimmed)
+        fun parse(source: ByteArray): JsonNode {
+            val buffer = Buffer().write(source)
+            return JsonReader.of(buffer).use { reader ->
+                reader.isLenient = true
+                readValue(reader)
             }
         }
 
-        private fun parseObject(obj: JSONObject): ObjectNode {
-            val entries = obj.keys().asSequence().map { key ->
-                key to parseValue(obj.get(key))
-            }.toList()
+        private fun readValue(reader: JsonReader): JsonNode = when (reader.peek()) {
+            JsonReader.Token.BEGIN_OBJECT -> readObject(reader)
+            JsonReader.Token.BEGIN_ARRAY -> readArray(reader)
+            JsonReader.Token.STRING -> StringNode(reader.nextString())
+            JsonReader.Token.NUMBER -> {
+                val raw = reader.nextString()
+                val number: Number = raw.toLongOrNull() ?: raw.toDouble()
+                NumberNode(number)
+            }
+            JsonReader.Token.BOOLEAN -> BooleanNode(reader.nextBoolean())
+            JsonReader.Token.NULL -> { reader.nextNull<Unit>(); NullNode }
+            else -> { reader.skipValue(); StringNode("") }
+        }
+
+        private fun readObject(reader: JsonReader): ObjectNode {
+            val entries = mutableListOf<Pair<String, JsonNode>>()
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val key = reader.nextName()
+                entries.add(key to readValue(reader))
+            }
+            reader.endObject()
             return ObjectNode(entries)
         }
 
-        private fun parseArray(arr: JSONArray): ArrayNode {
-            val elements = (0 until arr.length()).map { parseValue(arr.get(it)) }
+        private fun readArray(reader: JsonReader): ArrayNode {
+            val elements = mutableListOf<JsonNode>()
+            reader.beginArray()
+            while (reader.hasNext()) {
+                elements.add(readValue(reader))
+            }
+            reader.endArray()
             return ArrayNode(elements)
-        }
-
-        private fun parseValue(value: Any?): JsonNode = when (value) {
-            is JSONObject -> parseObject(value)
-            is JSONArray -> parseArray(value)
-            is String -> StringNode(value)
-            is Number -> NumberNode(value)
-            is Boolean -> BooleanNode(value)
-            JSONObject.NULL, null -> NullNode
-            else -> StringNode(value.toString())
         }
     }
 }

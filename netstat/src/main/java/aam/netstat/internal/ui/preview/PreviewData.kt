@@ -1,21 +1,18 @@
 package aam.netstat.internal.ui.preview
 
+import aam.netstat.internal.NetstatJson
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.data.db.TransactionEntity
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.data.db.WebSocketFrameEntity
-import org.json.JSONObject
 
 internal object PreviewData {
 
     private fun headersJson(vararg pairs: Pair<String, String>): String {
-        val obj = JSONObject()
-        pairs.forEach { (k, v) ->
-            obj.put(k, org.json.JSONArray().put(v))
-        }
-        return obj.toString()
+        val map = pairs.associate { (k, v) -> k to listOf(v) }
+        return NetstatJson.headersAdapter.toJson(map)
     }
 
     val requestHeaders = headersJson(
