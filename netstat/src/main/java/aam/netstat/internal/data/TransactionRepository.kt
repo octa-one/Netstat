@@ -184,6 +184,10 @@ internal class TransactionRepository(
 
     fun getBodyBytes(ref: String) = bodyStorage.readBytes(ref)
 
+    fun getWebSocketFrame(frameId: Long): Flow<aam.netstat.internal.data.db.WebSocketFrameEntity?> {
+        return dao.getWebSocketFrame(frameId)
+    }
+
     // WebSocket methods
 
     suspend fun saveWebSocketTransaction(

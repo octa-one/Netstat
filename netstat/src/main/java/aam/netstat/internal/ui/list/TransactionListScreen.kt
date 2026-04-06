@@ -38,6 +38,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 @Composable
 internal fun TransactionListScreen(
     onTransactionClick: (Long) -> Unit,
+    onFrameClick: (Long) -> Unit = {},
     viewModel: TransactionListViewModel = viewModel(),
 ) {
     val pagingItems = viewModel.transactions.collectAsLazyPagingItems()
@@ -130,7 +131,13 @@ internal fun TransactionListScreen(
                         pagingItems[index]?.let { summary ->
                             TransactionListItem(
                                 summary = summary,
-                                onClick = { onTransactionClick(summary.id) },
+                                onClick = {
+                                    if (summary.isFrame && summary.frameId != null) {
+                                        onFrameClick(summary.frameId)
+                                    } else {
+                                        onTransactionClick(summary.id)
+                                    }
+                                },
                             )
                         }
                     }

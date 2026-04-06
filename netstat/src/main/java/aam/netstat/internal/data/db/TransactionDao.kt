@@ -137,6 +137,9 @@ internal interface TransactionDao {
     @Query("SELECT * FROM websocket_frames WHERE transactionId = :transactionId ORDER BY timestamp ASC")
     fun getWebSocketFrames(transactionId: Long): Flow<List<WebSocketFrameEntity>>
 
+    @Query("SELECT * FROM websocket_frames WHERE id = :frameId")
+    fun getWebSocketFrame(frameId: Long): Flow<WebSocketFrameEntity?>
+
     @Query("""
         SELECT direction, COUNT(*) as count, SUM(payloadSize) as totalSize
         FROM websocket_frames

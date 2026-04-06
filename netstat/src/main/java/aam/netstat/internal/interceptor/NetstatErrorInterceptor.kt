@@ -40,10 +40,19 @@ internal class NetstatErrorInterceptor(
 
         if (networkInterceptor.shouldSkip(request)) return chain.proceed(request)
 
+        // Capture tags on the caller's thread (ThreadLocal) and attach to the request
+        // so the network interceptor (which runs on OkHttp's internal thread) can read them.
+        val callerTags = Netstat.getCurrentTags()
+        val taggedRequest = if (callerTags.isNotEmpty()) {
+            request.newBuilder().tag(NetstatTags::class.java, NetstatTags(callerTags)).build()
+        } else {
+            request
+        }
+
         val startMs = SystemClock.elapsedRealtime()
         val response: Response
         try {
-            response = chain.proceed(request)
+            response = chain.proceed(taggedRequest)
         } catch (e: IOException) {
             val durationMs = SystemClock.elapsedRealtime() - startMs
             logError(request, durationMs, e)

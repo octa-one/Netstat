@@ -32,7 +32,8 @@ internal class NetstatInterceptor(
         if (shouldSkip(request)) return chain.proceed(request)
 
         val netstatRequest = captureRequest(request)
-        val tags = Netstat.getCurrentTags() + evaluateTagRules(netstatRequest, null)
+        val callerTags = request.tag(NetstatTags::class.java)?.tags ?: Netstat.getCurrentTags()
+        val tags = callerTags + evaluateTagRules(netstatRequest, null)
 
         val startMs = SystemClock.elapsedRealtime()
         val response = chain.proceed(request)

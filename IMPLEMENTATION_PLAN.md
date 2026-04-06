@@ -4,7 +4,7 @@ Reference: `TECHNICAL_ASSIGNMENT.md` for feature specs.
 MVP = Phases 1 + 2 + 3.
 
 ## Project Context
-
+ 
 - Fresh Android Studio project at `/Users/aam/AndroidStudioProjects/Netstat`
 - Existing `app` module (demo/test app)
 - Need to create `netstat` library module

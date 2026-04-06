@@ -1,0 +1,216 @@
+package aam.netstat.internal.ui.preview
+
+import aam.netstat.internal.data.db.HttpRequestEntity
+import aam.netstat.internal.data.db.HttpResponseEntity
+import aam.netstat.internal.data.db.TransactionDetail
+import aam.netstat.internal.data.db.TransactionEntity
+import aam.netstat.internal.data.db.TransactionSummary
+import aam.netstat.internal.data.db.WebSocketFrameEntity
+import org.json.JSONObject
+
+internal object PreviewData {
+
+    private fun headersJson(vararg pairs: Pair<String, String>): String {
+        val obj = JSONObject()
+        pairs.forEach { (k, v) ->
+            obj.put(k, org.json.JSONArray().put(v))
+        }
+        return obj.toString()
+    }
+
+    val requestHeaders = headersJson(
+        "Content-Type" to "application/json",
+        "Authorization" to "Bearer tok_***",
+        "Accept" to "application/json",
+    )
+
+    val responseHeaders = headersJson(
+        "Content-Type" to "application/json; charset=utf-8",
+        "Cache-Control" to "no-cache",
+        "X-Request-Id" to "abc-123-def",
+        "Content-Length" to "1234",
+    )
+
+    val transaction = TransactionEntity(
+        id = 1L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "success",
+        errorType = null,
+        errorMessage = null,
+    )
+
+    val failedTransaction = TransactionEntity(
+        id = 2L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "failed",
+        errorType = "SocketTimeoutException",
+        errorMessage = "Connection timed out after 30000ms",
+    )
+
+    val request = HttpRequestEntity(
+        transactionId = 1L,
+        method = "GET",
+        url = "https://api.example.com/v1/users?page=2&limit=20",
+        host = "api.example.com",
+        path = "/v1/users",
+        scheme = "https",
+        headers = requestHeaders,
+        bodyRef = null,
+        bodyPreview = null,
+        contentType = null,
+        size = 0L,
+    )
+
+    val postRequest = HttpRequestEntity(
+        transactionId = 1L,
+        method = "POST",
+        url = "https://api.example.com/v1/users",
+        host = "api.example.com",
+        path = "/v1/users",
+        scheme = "https",
+        headers = requestHeaders,
+        bodyRef = "body_ref_123",
+        bodyPreview = """{"name":"John"}""",
+        contentType = "application/json",
+        size = 102L,
+    )
+
+    val response = HttpResponseEntity(
+        transactionId = 1L,
+        statusCode = 200,
+        headers = responseHeaders,
+        bodyRef = "body_ref_456",
+        bodyPreview = """{"id":1,"name":"John"}""",
+        contentType = "application/json",
+        size = 1234L,
+        durationMs = 142L,
+        tlsVersion = "TLS 1.3",
+        cipherSuite = "TLS_AES_128_GCM_SHA256",
+        certificateChain = null,
+    )
+
+    val detail = TransactionDetail(
+        transaction = transaction,
+        request = request,
+        response = response,
+        tags = listOf("api-v1", "users"),
+    )
+
+    val postDetail = TransactionDetail(
+        transaction = transaction,
+        request = postRequest,
+        response = response,
+        tags = listOf("api-v1", "write"),
+    )
+
+    val failedDetail = TransactionDetail(
+        transaction = failedTransaction,
+        request = request,
+        response = null,
+        tags = emptyList(),
+    )
+
+    val summary200 = TransactionSummary(
+        id = 1L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "success",
+        method = "GET",
+        url = "https://api.example.com/v1/users?page=2",
+        host = "api.example.com",
+        path = "/v1/users",
+        statusCode = 200,
+        requestSize = 102L,
+        responseSize = 1234L,
+        durationMs = 142L,
+        contentType = "application/json",
+        tags = "api-v1,users",
+        errorType = null,
+        errorMessage = null,
+    )
+
+    val summary404 = TransactionSummary(
+        id = 2L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "success",
+        method = "GET",
+        url = "https://api.example.com/v1/nonexistent",
+        host = "api.example.com",
+        path = "/v1/nonexistent",
+        statusCode = 404,
+        requestSize = 0L,
+        responseSize = 256L,
+        durationMs = 89L,
+        contentType = "application/json",
+        tags = null,
+        errorType = null,
+        errorMessage = null,
+    )
+
+    val summaryPost = TransactionSummary(
+        id = 3L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "success",
+        method = "POST",
+        url = "https://api.example.com/v1/users",
+        host = "api.example.com",
+        path = "/v1/users",
+        statusCode = 201,
+        requestSize = 102L,
+        responseSize = 512L,
+        durationMs = 234L,
+        contentType = "application/json",
+        tags = "write",
+        errorType = null,
+        errorMessage = null,
+    )
+
+    val summaryFailed = TransactionSummary(
+        id = 4L,
+        type = "http",
+        timestamp = 1712400000000L,
+        status = "failed",
+        method = "GET",
+        url = "https://api.example.com/v1/timeout",
+        host = "api.example.com",
+        path = "/v1/timeout",
+        statusCode = null,
+        requestSize = 0L,
+        responseSize = null,
+        durationMs = 30000L,
+        contentType = null,
+        tags = "error-test",
+        errorType = "SocketTimeoutException",
+        errorMessage = "Connection timed out",
+    )
+
+    val wsFrame = WebSocketFrameEntity(
+        id = 10L,
+        transactionId = 5L,
+        timestamp = 1712400001000L,
+        direction = "sent",
+        opcode = "text",
+        payloadRef = "payload_ref_789",
+        payloadPreview = """{"type":"test","data":"hello"}""",
+        payloadSize = 38L,
+        closeCode = null,
+        closeReason = null,
+    )
+
+    val wsCloseFrame = WebSocketFrameEntity(
+        id = 11L,
+        transactionId = 5L,
+        timestamp = 1712400003000L,
+        direction = "sent",
+        opcode = "close",
+        payloadRef = null,
+        payloadPreview = null,
+        payloadSize = 0L,
+        closeCode = 1000,
+        closeReason = "Done",
+    )
+}
