@@ -87,6 +87,16 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        DemoButton("GET large json") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                Netstat.withTags("large") {
+                    client.newCall(
+                        Request.Builder().url("https://raw.githubusercontent.com/json-iterator/test-data/refs/heads/master/large-file.json").build()
+                    ).execute().close()
+                }
+            }
+        }
+
         DemoButton("POST /posts (create)") {
             scope.launch(Dispatchers.IO + NoopHandler) {
                 Netstat.tag("write")
