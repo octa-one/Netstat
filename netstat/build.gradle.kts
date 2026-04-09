@@ -61,4 +61,7 @@ dependencies {
     // Moshi — streaming JSON + codegen adapters
     implementation(libs.moshi)
     ksp(libs.moshi.codegen)
+
+    implementation(libs.dagger)
+    ksp(libs.dagger.compiler)
 }

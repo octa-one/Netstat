@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail.tls
 
+import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatTheme
 import androidx.compose.foundation.layout.Column
@@ -34,7 +35,7 @@ internal fun TlsDetailScreen(
     transactionId: Long,
     onBack: () -> Unit,
     viewModel: TransactionDetailViewModel = viewModel(
-        factory = TransactionDetailViewModel.Factory(transactionId),
+        factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)

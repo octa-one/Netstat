@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail
 
 import android.net.Uri
+import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.export.HeaderParser
 import aam.netstat.internal.ui.detail.cookies.CookieParser
 import aam.netstat.internal.ui.export.ExportSheet
@@ -48,9 +49,12 @@ import aam.netstat.internal.ui.theme.NetstatTheme
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val TIMESTAMP_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -63,7 +67,7 @@ internal fun TransactionDetailScreen(
     onNavigateToTls: () -> Unit = {},
     onNavigateToQueryParams: () -> Unit = {},
     viewModel: TransactionDetailViewModel = viewModel(
-        factory = TransactionDetailViewModel.Factory(transactionId),
+        factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)
@@ -129,8 +133,7 @@ internal fun TransactionDetailScreen(
                 response?.durationMs?.let { if (it > 0) KeyValueRow("Duration", formatDuration(it)) }
                 KeyValueRow(
                     "Timestamp",
-                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                        .format(Date(currentDetail.transaction.timestamp)),
+                    TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(currentDetail.transaction.timestamp)),
                 )
 
                 // TLS drill-in row
@@ -320,8 +323,7 @@ internal fun TransactionDetailContent(
             response?.durationMs?.let { if (it > 0) KeyValueRow("Duration", formatDuration(it)) }
             KeyValueRow(
                 "Timestamp",
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                    .format(Date(detail.transaction.timestamp)),
+                TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(detail.transaction.timestamp)),
             )
             response?.tlsVersion?.let { tlsVersion ->
                 DrillInRow(label = "TLS", value = tlsVersion, onClick = onNavigateToTls)

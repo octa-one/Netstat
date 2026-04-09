@@ -4,6 +4,9 @@ import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.WebSocketFrameBuffer
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.WebSocketFrameEntity
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -12,13 +15,18 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 
-internal class NetstatWebSocketListener(
-    private val delegate: WebSocketListener,
+internal class NetstatWebSocketListener @AssistedInject constructor(
     private val repository: TransactionRepository,
     private val bodyStorage: BodyStorage,
     private val scope: CoroutineScope,
-    private val tags: List<String>,
+    @Assisted private val delegate: WebSocketListener,
+    @Assisted private val tags: List<String>,
 ) : WebSocketListener() {
+
+    @AssistedFactory
+    internal interface Factory {
+        fun create(delegate: WebSocketListener, tags: List<String>): NetstatWebSocketListener
+    }
 
     private val transactionIdDeferred = CompletableDeferred<Long>()
     private var frameBuffer: WebSocketFrameBuffer? = null

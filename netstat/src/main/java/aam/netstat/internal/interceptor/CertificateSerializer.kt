@@ -5,15 +5,13 @@ import aam.netstat.internal.ui.detail.tls.serializeCertificateChain
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.X509Certificate
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 internal object CertificateSerializer {
 
-    private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
+    private val isoFormat: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC)
 
     fun serialize(certificates: List<Certificate>): String {
         val certs = certificates.filterIsInstance<X509Certificate>().map { toInfo(it) }
@@ -21,19 +19,21 @@ internal object CertificateSerializer {
     }
 
     private fun toInfo(cert: X509Certificate): CertificateInfo {
-        val sans = try {
+        val sans = runCatching {
             cert.subjectAlternativeNames?.mapNotNull { entry ->
                 val type = entry[0] as? Int
                 val value = entry[1] as? String
                 if (type == 2 || type == 7) value else null
-            } ?: emptyList()
-        } catch (_: Exception) { emptyList() }
+            }
+        }
+            .getOrNull()
+            .orEmpty()
 
         return CertificateInfo(
             subject = cert.subjectDN.name,
             issuer = cert.issuerDN.name,
-            validFrom = isoFormat.format(cert.notBefore),
-            validTo = isoFormat.format(cert.notAfter),
+            validFrom = isoFormat.format(cert.notBefore.toInstant()),
+            validTo = isoFormat.format(cert.notAfter.toInstant()),
             serialNumber = cert.serialNumber.toString(16).uppercase(),
             signatureAlgorithm = cert.sigAlgName,
             sha256Fingerprint = fingerprint(cert, "SHA-256"),

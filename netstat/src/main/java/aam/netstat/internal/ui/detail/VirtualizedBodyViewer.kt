@@ -4,34 +4,23 @@ import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -137,6 +126,8 @@ internal fun VirtualizedBodyViewer(
     file: File,
     params: RenderParams,
     modifier: Modifier = Modifier,
+    currentMatchIndex: Int = 0,
+    onMatchesChanged: (Int) -> Unit = {},
 ) {
     val lineIndex = remember(file.absolutePath) { LineIndex.build(file) }
     val lazyListState = rememberLazyListState()
@@ -152,9 +143,9 @@ internal fun VirtualizedBodyViewer(
         }
     }
 
-    var currentMatchIndex by remember { mutableIntStateOf(0) }
-    // Reset position when matches change
-    LaunchedEffect(matchingLines) { currentMatchIndex = 0 }
+    // Report match count to parent
+    LaunchedEffect(matchingLines) { onMatchesChanged(matchingLines.size) }
+
     // Scroll to current match
     LaunchedEffect(currentMatchIndex, matchingLines) {
         if (matchingLines.isNotEmpty() && currentMatchIndex in matchingLines.indices) {
@@ -164,83 +155,49 @@ internal fun VirtualizedBodyViewer(
 
     val matchSet = remember(matchingLines) { matchingLines.toSet() }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Search navigation bar
-        if (!params.searchQuery.isNullOrEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (matchingLines.isEmpty()) "No results"
-                    else "${currentMatchIndex + 1}/${matchingLines.size}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                IconButton(
-                    onClick = { currentMatchIndex = (currentMatchIndex - 1) % matchingLines.size },
-                    enabled = matchingLines.isNotEmpty(),
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous", modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                    onClick = { currentMatchIndex = (currentMatchIndex + 1) % matchingLines.size },
-                    enabled = matchingLines.isNotEmpty(),
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next", modifier = Modifier.size(18.dp))
-                }
-            }
-        }
+    SelectionContainer {
+        LazyColumn(
+            state = lazyListState,
+            modifier = modifier
+                .fillMaxSize()
+                .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) },
+        ) {
+            items(
+                count = lineIndex.lineCount,
+                contentType = { "line" }
+            ) { index ->
+                val lineText = remember(file.absolutePath, index) { lineIndex.readLine(index) }
+                val isCurrentMatch = matchingLines.getOrNull(currentMatchIndex) == index
+                val isMatch = index in matchSet
 
-        SelectionContainer {
-            LazyColumn(
-                state = lazyListState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) },
-            ) {
-                items(
-                    count = lineIndex.lineCount,
-                    contentType = { "line" }
-                ) { index ->
-                    val lineText = remember(file.absolutePath, index) { lineIndex.readLine(index) }
-                    val isCurrentMatch = matchingLines.getOrNull(currentMatchIndex) == index
-                    val isMatch = index in matchSet
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isCurrentMatch) Modifier.background(Color(0x40FF9800))
-                                else if (isMatch) Modifier.background(Color(0x20FFEB3B))
-                                else Modifier
-                            ),
-                    ) {
-                        DisableSelection {
-                            Text(
-                                text = "${index + 1}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = CodeFontFamily,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                textAlign = TextAlign.End,
-                                modifier = Modifier
-                                    .width(48.dp)
-                                    .padding(end = 8.dp),
-                            )
-                        }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isCurrentMatch) Modifier.background(Color(0x40FF9800))
+                            else if (isMatch) Modifier.background(Color(0x20FFEB3B))
+                            else Modifier
+                        ),
+                ) {
+                    DisableSelection {
                         Text(
-                            text = highlightSearch(lineText, params.searchQuery),
+                            text = "${index + 1}",
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = CodeFontFamily,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier
+                                .width(48.dp)
+                                .padding(end = 8.dp),
                         )
                     }
+                    Text(
+                        text = highlightSearch(lineText, params.searchQuery),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = CodeFontFamily,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }

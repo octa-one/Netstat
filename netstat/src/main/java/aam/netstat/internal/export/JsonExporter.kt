@@ -1,13 +1,12 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.NetstatDelegateImpl
 import aam.netstat.internal.data.db.TransactionDetail
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Types
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 @JsonClass(generateAdapter = true)
 internal data class JsonExportTransaction(
@@ -44,9 +43,21 @@ internal data class JsonExportResponse(
     val body: String? = null,
 )
 
-private val listAdapter = NetstatJson.moshi.adapter<List<JsonExportTransaction>>(
-    Types.newParameterizedType(List::class.java, JsonExportTransaction::class.java)
-).indent("  ")
+private val listAdapter by lazy {
+    NetstatDelegateImpl.component.moshi().adapter<List<JsonExportTransaction>>(
+        Types.newParameterizedType(List::class.java, JsonExportTransaction::class.java)
+    ).indent("  ")
+}
+
+private val headersAdapter by lazy {
+    NetstatDelegateImpl.component.moshi().adapter<Map<String, List<String>>>(
+        Types.newParameterizedType(
+            Map::class.java,
+            String::class.java,
+            Types.newParameterizedType(List::class.java, String::class.java),
+        )
+    )
+}
 
 internal object JsonExporter {
 
@@ -54,14 +65,13 @@ internal object JsonExporter {
         transactions: List<TransactionDetail>,
         bodyResolver: (String) -> ByteArray?,
     ): String {
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
+        val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+            .withZone(ZoneOffset.UTC)
         val items = transactions.map { detail ->
             JsonExportTransaction(
                 id = detail.transaction.id,
                 type = detail.transaction.type,
-                timestamp = isoFormat.format(Date(detail.transaction.timestamp)),
+                timestamp = isoFormat.format(Instant.ofEpochMilli(detail.transaction.timestamp)),
                 status = detail.transaction.status,
                 errorType = detail.transaction.errorType,
                 errorMessage = detail.transaction.errorMessage,
@@ -70,7 +80,7 @@ internal object JsonExporter {
                     JsonExportRequest(
                         method = req.method,
                         url = req.url,
-                        headers = NetstatJson.headersAdapter.fromJson(req.headers) ?: emptyMap(),
+                        headers = headersAdapter.fromJson(req.headers) ?: emptyMap(),
                         contentType = req.contentType,
                         size = req.size,
                         body = req.bodyRef?.let { ref ->
@@ -81,7 +91,7 @@ internal object JsonExporter {
                 response = detail.response?.let { resp ->
                     JsonExportResponse(
                         statusCode = resp.statusCode,
-                        headers = NetstatJson.headersAdapter.fromJson(resp.headers) ?: emptyMap(),
+                        headers = headersAdapter.fromJson(resp.headers) ?: emptyMap(),
                         contentType = resp.contentType,
                         size = resp.size,
                         durationMs = resp.durationMs,

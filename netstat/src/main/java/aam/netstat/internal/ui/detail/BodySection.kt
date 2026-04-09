@@ -8,6 +8,7 @@ import aam.netstat.internal.ui.detail.renderers.HexRenderer
 import aam.netstat.internal.ui.detail.renderers.ImageRenderer
 import aam.netstat.internal.ui.detail.renderers.JsonRenderer
 import aam.netstat.internal.ui.detail.renderers.XmlRenderer
+import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,11 +34,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -72,12 +81,16 @@ internal fun BodySection(
     var rendererOverride by remember { mutableStateOf<String?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var matchCount by remember { mutableIntStateOf(0) }
+    var currentMatchIndex by remember { mutableIntStateOf(0) }
+
+    val focusRequester = remember { FocusRequester() }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Renderer controls
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             FilterChip(
                 selected = lineBreak,
@@ -130,7 +143,11 @@ internal fun BodySection(
                 selected = showSearch,
                 onClick = {
                     showSearch = !showSearch
-                    if (!showSearch) searchQuery = ""
+                    if (showSearch) {
+                        focusRequester.requestFocus()
+                    } else {
+                        searchQuery = ""
+                    }
                 },
                 label = { Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(18.dp)) },
             )
@@ -139,20 +156,52 @@ internal fun BodySection(
         if (showSearch) {
             OutlinedTextField(
                 value = searchQuery,
-                onValueChange = { searchQuery = it },
+                onValueChange = {
+                    searchQuery = it
+                    currentMatchIndex = 0
+                },
                 placeholder = { Text("Search body...") },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall,
                 trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (searchQuery.isNotEmpty()) {
+                            Text(
+                                text = if (matchCount == 0) "0" else "${currentMatchIndex + 1}/$matchCount",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            IconButton(
+                                onClick = { currentMatchIndex = (currentMatchIndex - 1).mod(matchCount) },
+                                enabled = matchCount > 0,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { currentMatchIndex = (currentMatchIndex + 1) % matchCount },
+                                enabled = matchCount > 0,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    matchCount = 0
+                                },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .focusRequester(focusRequester),
+                shape = RoundedCornerShape(8.dp)
             )
         }
 
@@ -161,11 +210,16 @@ internal fun BodySection(
             searchQuery = searchQuery.ifEmpty { null },
         )
 
-        val bytes = remember(bodyRef) { getBodyBytes(bodyRef) }
         val file = remember(bodyRef) { getBodyFile(bodyRef) }
 
+        // Only load bytes for small bodies — renderers operate on in-memory bytes,
+        // while large bodies fall through to VirtualizedBodyViewer which reads from file.
+        val bytes = remember(bodyRef) {
+            if (bodySize <= SIZE_THRESHOLD) getBodyBytes(bodyRef) else null
+        }
+
         // Find matching renderer (unless raw mode or large body)
-        val renderer = if (!showRaw && bodySize <= SIZE_THRESHOLD && bytes != null) {
+        val renderer = if (!showRaw && bytes != null) {
             val ct = contentType ?: ""
             val allRenderers = Netstat.getCustomRenderers() + builtInRenderers
             if (rendererOverride != null) {
@@ -173,12 +227,22 @@ internal fun BodySection(
             } else {
                 allRenderers.firstOrNull { it.canRender(ct, bytes) }
             }
-        } else null
+        } else {
+            null
+        }
 
         if (renderer != null) {
             renderer.Render(body = bytes!!, params = renderParams, modifier = Modifier.fillMaxSize())
         } else if (file != null) {
-            VirtualizedBodyViewer(file = file, params = renderParams)
+            VirtualizedBodyViewer(
+                file = file,
+                params = renderParams,
+                currentMatchIndex = currentMatchIndex,
+                onMatchesChanged = { count ->
+                    matchCount = count
+                    if (currentMatchIndex >= count) currentMatchIndex = 0
+                },
+            )
         } else {
             Text("Body file not found", modifier = Modifier.padding(16.dp))
         }

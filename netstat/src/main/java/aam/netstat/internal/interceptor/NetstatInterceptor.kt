@@ -5,9 +5,9 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.notification.NetstatNotificationManager
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import okhttp3.Headers
 import okhttp3.Interceptor
@@ -16,12 +16,15 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.GzipSource
+import javax.inject.Inject
+import javax.inject.Singleton
 
-internal class NetstatInterceptor(
+@Singleton
+internal class NetstatInterceptor @Inject constructor(
     private val repository: TransactionRepository,
     private val config: NetstatConfig,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO),
-    private val notificationCallback: (suspend (Long, Int) -> Unit)? = null,
+    private val scope: CoroutineScope,
+    private val notificationManager: NetstatNotificationManager,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -162,10 +165,7 @@ internal class NetstatInterceptor(
                     transactionId, request, response, tags, tlsVersion, cipherSuite,
                     certificateChain = certificateChain,
                 )
-                notificationCallback?.invoke(
-                    repository.getTransactionCount().toLong(),
-                    repository.getErrorCount(),
-                )
+                notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
                 // Don't crash the app for logging failures
             }
@@ -186,13 +186,14 @@ internal class NetstatInterceptor(
                     request, response, tags, tlsVersion, cipherSuite,
                     certificateChain = certificateChain,
                 )
-                notificationCallback?.invoke(
-                    repository.getTransactionCount().toLong(),
-                    repository.getErrorCount(),
-                )
+                notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
                 // Don't crash the app for logging failures
             }
         }
+    }
+
+    private fun notify(count: Int, errors: Int) {
+        if (config.showNotification) notificationManager.show(count, errors)
     }
 }

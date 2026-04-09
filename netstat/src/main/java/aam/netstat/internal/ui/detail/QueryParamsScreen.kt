@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail
 
 import android.net.Uri
+import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.ui.theme.CodeFontFamily
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,7 +38,7 @@ internal fun QueryParamsScreen(
     transactionId: Long,
     onBack: () -> Unit,
     viewModel: TransactionDetailViewModel = viewModel(
-        factory = TransactionDetailViewModel.Factory(transactionId),
+        factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)

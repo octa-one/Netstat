@@ -1,6 +1,6 @@
 package aam.netstat.internal.ui.list
 
-import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.NetstatDelegateImpl
 import android.content.Context
 import android.content.SharedPreferences
 import com.squareup.moshi.JsonClass
@@ -22,7 +22,9 @@ internal data class FilterStateJson(
     val hasError: Boolean? = null,
 )
 
-private val filterAdapter = NetstatJson.moshi.adapter(FilterStateJson::class.java)
+private val filterAdapter by lazy {
+    NetstatDelegateImpl.component.moshi().adapter(FilterStateJson::class.java)
+}
 
 private fun FilterState.toJson(): String {
     val json = FilterStateJson(

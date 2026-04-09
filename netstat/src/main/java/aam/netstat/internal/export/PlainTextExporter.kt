@@ -1,9 +1,9 @@
 package aam.netstat.internal.export
 
 import aam.netstat.internal.data.db.TransactionDetail
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 internal object PlainTextExporter {
 
@@ -22,13 +22,14 @@ internal object PlainTextExporter {
     ): String {
         val req = detail.request
         val resp = detail.response
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+        val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
+            .withZone(ZoneId.systemDefault())
 
         val sb = StringBuilder()
         sb.appendLine("=== ${req?.method ?: "?"} ${req?.url ?: "?"} ===")
         sb.appendLine("Status: ${resp?.statusCode ?: detail.transaction.status}")
         sb.appendLine("Duration: ${resp?.durationMs ?: 0}ms")
-        sb.appendLine("Timestamp: ${dateFormat.format(Date(detail.transaction.timestamp))}")
+        sb.appendLine("Timestamp: ${dateFormat.format(Instant.ofEpochMilli(detail.transaction.timestamp))}")
         if (detail.tags.isNotEmpty()) {
             sb.appendLine("Tags: ${detail.tags.joinToString(", ")}")
         }

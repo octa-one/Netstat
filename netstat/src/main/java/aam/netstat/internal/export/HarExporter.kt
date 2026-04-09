@@ -1,15 +1,14 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.NetstatDelegateImpl
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
 import android.util.Base64
 import com.squareup.moshi.JsonClass
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 @JsonClass(generateAdapter = true)
 internal data class HarRoot(val log: HarLog)
@@ -81,7 +80,9 @@ internal data class HarTimings(
     val ssl: Long = -1,
 )
 
-private val harAdapter = NetstatJson.moshi.adapter(HarRoot::class.java).indent("  ")
+private val harAdapter by lazy {
+    NetstatDelegateImpl.component.moshi().adapter(HarRoot::class.java).indent("  ")
+}
 
 internal object HarExporter {
 
@@ -89,15 +90,14 @@ internal object HarExporter {
         transactions: List<TransactionDetail>,
         bodyResolver: (String) -> ByteArray?,
     ): String {
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
+        val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+            .withZone(ZoneOffset.UTC)
         val entries = transactions
             .filter { it.transaction.type == "http" && it.request != null }
             .map { detail ->
                 val req = detail.request!!
                 HarEntry(
-                    startedDateTime = isoFormat.format(Date(detail.transaction.timestamp)),
+                    startedDateTime = isoFormat.format(Instant.ofEpochMilli(detail.transaction.timestamp)),
                     time = detail.response?.durationMs ?: 0,
                     request = buildRequest(req, bodyResolver),
                     response = buildResponse(detail.response, bodyResolver),

@@ -43,7 +43,7 @@ internal fun BoxScope.NetstatBubble(
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    val dao = remember { NetstatDelegateImpl.repository.dao }
+    val dao = remember { NetstatDelegateImpl.component.repository().dao }
     val requestCount by dao.observeTransactionCount().collectAsState(initial = 0)
     val errorCount by dao.observeErrorCount().collectAsState(initial = 0)
     val hasErrors = errorCount > 0

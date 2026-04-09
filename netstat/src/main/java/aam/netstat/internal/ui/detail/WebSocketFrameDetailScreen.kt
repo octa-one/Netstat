@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.internal.di.webSocketFrameDetailFactory
 import aam.netstat.internal.ui.list.formatSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,9 +34,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val TIMESTAMP_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,7 +47,7 @@ internal fun WebSocketFrameDetailScreen(
     frameId: Long,
     onBack: () -> Unit,
     viewModel: WebSocketFrameDetailViewModel = viewModel(
-        factory = WebSocketFrameDetailViewModel.Factory(frameId),
+        factory = webSocketFrameDetailFactory(frameId),
     ),
 ) {
     val frame by viewModel.frame.collectAsState(initial = null)
@@ -98,8 +102,7 @@ internal fun WebSocketFrameDetailScreen(
                 KeyValueRow("Size", formatSize(currentFrame.payloadSize))
                 KeyValueRow(
                     "Timestamp",
-                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                        .format(Date(currentFrame.timestamp)),
+                    TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(currentFrame.timestamp)),
                 )
                 currentFrame.closeCode?.let {
                     KeyValueRow("Close Code", it.toString())
@@ -159,8 +162,7 @@ private fun WebSocketFrameDetailContent(frame: WebSocketFrameEntity) {
             KeyValueRow("Size", formatSize(frame.payloadSize))
             KeyValueRow(
                 "Timestamp",
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                    .format(Date(frame.timestamp)),
+                TIMESTAMP_FORMAT.format(Instant.ofEpochMilli(frame.timestamp)),
             )
             frame.closeCode?.let { KeyValueRow("Close Code", it.toString()) }
             frame.closeReason?.let { KeyValueRow("Close Reason", it) }

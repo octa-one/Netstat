@@ -1,18 +1,27 @@
 package aam.netstat.internal.ui.preview
 
-import aam.netstat.internal.NetstatJson
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.data.db.TransactionEntity
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.data.db.WebSocketFrameEntity
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 
 internal object PreviewData {
 
+    private val headersAdapter = Moshi.Builder().build().adapter<Map<String, List<String>>>(
+        Types.newParameterizedType(
+            Map::class.java,
+            String::class.java,
+            Types.newParameterizedType(List::class.java, String::class.java),
+        )
+    )
+
     private fun headersJson(vararg pairs: Pair<String, String>): String {
         val map = pairs.associate { (k, v) -> k to listOf(v) }
-        return NetstatJson.headersAdapter.toJson(map)
+        return headersAdapter.toJson(map)
     }
 
     val requestHeaders = headersJson(

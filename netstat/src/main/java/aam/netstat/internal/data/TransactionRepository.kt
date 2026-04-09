@@ -12,19 +12,33 @@ import aam.netstat.internal.data.db.TransactionEntity
 import aam.netstat.internal.data.db.TransactionSearchContent
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.data.db.TransactionTagEntity
-import aam.netstat.internal.NetstatJson
 import aam.netstat.internal.ui.list.FilterState
 import androidx.paging.PagingSource
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.net.URI
+import javax.inject.Inject
+import javax.inject.Singleton
 
-internal class TransactionRepository(
+@Singleton
+internal class TransactionRepository @Inject constructor(
     private val db: NetstatDatabase,
     private val bodyStorage: BodyStorage,
+    moshi: Moshi,
 ) {
     internal val dao get() = db.transactionDao()
+
+    private val headersAdapter: JsonAdapter<Map<String, List<String>>> = moshi.adapter(
+        Types.newParameterizedType(
+            Map::class.java,
+            String::class.java,
+            Types.newParameterizedType(List::class.java, String::class.java),
+        )
+    )
 
     suspend fun saveInProgressTransaction(request: NetstatRequest): Long {
         val uri = URI(request.url)
@@ -443,7 +457,7 @@ internal class TransactionRepository(
     }
 
     private fun serializeHeaders(headers: Map<String, List<String>>): String {
-        return NetstatJson.headersAdapter.toJson(headers)
+        return headersAdapter.toJson(headers)
     }
 
     private fun buildFilterQuery(filter: FilterState): Pair<String, List<Any>> {

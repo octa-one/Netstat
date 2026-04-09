@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.export.HeaderParser
 import aam.netstat.internal.ui.preview.PreviewData
 import aam.netstat.internal.ui.theme.CodeFontFamily
@@ -42,7 +43,7 @@ internal fun HeadersDetailScreen(
     type: String,
     onBack: () -> Unit,
     viewModel: TransactionDetailViewModel = viewModel(
-        factory = TransactionDetailViewModel.Factory(transactionId),
+        factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)

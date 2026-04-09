@@ -1,6 +1,6 @@
 package aam.netstat.internal.ui.detail.tls
 
-import aam.netstat.internal.NetstatJson
+import aam.netstat.internal.NetstatDelegateImpl
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Types
 
@@ -19,9 +19,11 @@ internal data class CertificateInfo(
     val version: Int = 3,
 )
 
-private val certListAdapter = NetstatJson.moshi.adapter<List<CertificateInfo>>(
-    Types.newParameterizedType(List::class.java, CertificateInfo::class.java)
-)
+private val certListAdapter by lazy {
+    NetstatDelegateImpl.component.moshi().adapter<List<CertificateInfo>>(
+        Types.newParameterizedType(List::class.java, CertificateInfo::class.java)
+    )
+}
 
 internal fun parseCertificateChain(json: String?): List<CertificateInfo> {
     if (json.isNullOrBlank()) return emptyList()

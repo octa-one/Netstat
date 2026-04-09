@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.internal.di.transactionDetailFactory
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,7 @@ internal fun BodyDetailScreen(
     type: String,
     onBack: () -> Unit,
     viewModel: TransactionDetailViewModel = viewModel(
-        factory = TransactionDetailViewModel.Factory(transactionId),
+        factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)

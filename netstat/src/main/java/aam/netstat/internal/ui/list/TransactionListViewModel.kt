@@ -1,6 +1,6 @@
 package aam.netstat.internal.ui.list
 
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.data.TransactionRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -11,10 +11,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
-internal class TransactionListViewModel : ViewModel() {
-
-    private val repository = NetstatDelegateImpl.repository
+internal class TransactionListViewModel @Inject constructor(
+    private val repository: TransactionRepository,
+) : ViewModel() {
 
     private val _filterState = MutableStateFlow(FilterState())
     val filterState: StateFlow<FilterState> = _filterState

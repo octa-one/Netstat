@@ -28,9 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.collections.joinTo
 
 @Composable
 internal fun CertificateCard(cert: CertificateInfo, index: Int) {
@@ -86,20 +90,23 @@ internal fun CertificateCard(cert: CertificateInfo, index: Int) {
 
 @Composable
 internal fun TlsRow(key: String, value: String) {
-    Row(modifier = Modifier.padding(vertical = 2.dp)) {
-        Text(
-            text = "$key: ",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = CodeFontFamily,
-            fontSize = 11.sp,
-        )
-    }
+    Text(
+        modifier = Modifier.padding(vertical = 2.dp),
+        text = buildAnnotatedString {
+            withStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            ) {
+                append(key)
+                append(":\u00A0")
+            }
+            append(value)
+        },
+        style = MaterialTheme.typography.labelSmall,
+        fontFamily = CodeFontFamily,
+    )
 }
 
 @Composable

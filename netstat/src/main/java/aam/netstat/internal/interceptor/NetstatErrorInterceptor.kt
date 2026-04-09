@@ -5,9 +5,9 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.notification.NetstatNotificationManager
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Headers
@@ -17,6 +17,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.GzipSource
 import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Application-level interceptor that captures requests the network interceptor cannot see:
@@ -26,12 +28,13 @@ import java.io.IOException
  * Successful network responses pass through here untouched — [NetstatInterceptor] handles those
  * as a network interceptor with access to TLS/certificate info via chain.connection().
  */
-internal class NetstatErrorInterceptor(
+@Singleton
+internal class NetstatErrorInterceptor @Inject constructor(
     private val repository: TransactionRepository,
     private val config: NetstatConfig,
     private val networkInterceptor: NetstatInterceptor,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO),
-    private val notificationCallback: (suspend (Long, Int) -> Unit)? = null,
+    private val scope: CoroutineScope,
+    private val notificationManager: NetstatNotificationManager,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -114,10 +117,7 @@ internal class NetstatErrorInterceptor(
                     errorType = e.javaClass.simpleName,
                     errorMessage = e.message,
                 )
-                notificationCallback?.invoke(
-                    repository.getTransactionCount().toLong(),
-                    repository.getErrorCount(),
-                )
+                notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
                 // Don't crash the app for logging failures
             }
@@ -151,10 +151,7 @@ internal class NetstatErrorInterceptor(
                 repository.completeHttpTransaction(
                     transactionId, netstatRequest, netstatResponse, tags.distinct(),
                 )
-                notificationCallback?.invoke(
-                    repository.getTransactionCount().toLong(),
-                    repository.getErrorCount(),
-                )
+                notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
                 // Don't crash the app for logging failures
             }
@@ -163,6 +160,10 @@ internal class NetstatErrorInterceptor(
         // Rebuild response so the app can still read the body
         val newBody = (responseBodyBytes ?: ByteArray(0)).toResponseBody(response.body.contentType())
         return response.newBuilder().body(newBody).build()
+    }
+
+    private fun notify(count: Int, errors: Int) {
+        if (config.showNotification) notificationManager.show(count, errors)
     }
 
     private fun captureRequest(request: okhttp3.Request): NetstatRequest {

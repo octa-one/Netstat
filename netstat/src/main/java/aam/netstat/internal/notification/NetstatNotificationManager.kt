@@ -9,8 +9,11 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import javax.inject.Inject
+import javax.inject.Singleton
 
-internal class NetstatNotificationManager(
+@Singleton
+internal class NetstatNotificationManager @Inject constructor(
     private val context: Context,
     private val config: NetstatConfig,
 ) {

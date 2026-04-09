@@ -126,7 +126,7 @@ private suspend fun doExport(
     filterState: FilterState?,
     format: ExportFormat,
 ): String = withContext(Dispatchers.IO) {
-    val repo = NetstatDelegateImpl.repository
+    val repo = NetstatDelegateImpl.component.repository()
     val ids = transactionIds
         ?: filterState?.let { repo.getFilteredTransactionIds(it) }
         ?: repo.getAllTransactionIds()

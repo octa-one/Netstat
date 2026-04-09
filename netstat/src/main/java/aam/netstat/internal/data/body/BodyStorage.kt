@@ -6,8 +6,11 @@ import okio.sink
 import okio.source
 import java.io.File
 import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 
-internal class BodyStorage(context: Context) {
+@Singleton
+internal class BodyStorage @Inject constructor(context: Context) {
 
     private val dir = File(context.filesDir, "netstat_bodies").apply { mkdirs() }
 

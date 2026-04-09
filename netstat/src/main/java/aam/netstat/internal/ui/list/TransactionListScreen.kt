@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import aam.netstat.internal.di.transactionListFactory
 import aam.netstat.internal.ui.export.ExportSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,7 +40,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 internal fun TransactionListScreen(
     onTransactionClick: (Long) -> Unit,
     onFrameClick: (Long) -> Unit = {},
-    viewModel: TransactionListViewModel = viewModel(),
+    viewModel: TransactionListViewModel = viewModel(factory = transactionListFactory()),
 ) {
     val pagingItems = viewModel.transactions.collectAsLazyPagingItems()
     val filterState by viewModel.filterState.collectAsState()

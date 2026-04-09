@@ -44,7 +44,7 @@ internal fun CookieViewerScreen(
     transactionId: Long,
     onBack: () -> Unit,
 ) {
-    val repository = NetstatDelegateImpl.repository
+    val repository = NetstatDelegateImpl.component.repository()
     val detail by repository.getTransactionDetail(transactionId).collectAsState(initial = null)
 
     Scaffold(
