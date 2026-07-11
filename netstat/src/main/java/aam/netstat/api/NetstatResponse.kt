@@ -1,28 +1,35 @@
 package aam.netstat.api
 
-data class NetstatResponse(
+/**
+ * Captured response metadata. The body is not held inline — callers pass a [bodyRef] pointing to
+ * bytes already persisted via [NetstatInitializer.writeBody], along with the size and an optional
+ * text preview. External callers with raw bytes can use [fromBody], which handles persistence.
+ */
+class NetstatResponse(
     val code: Int,
     val headers: Map<String, List<String>>,
-    val body: ByteArray? = null,
+    val bodyRef: String? = null,
+    val bodySize: Long = 0L,
+    val bodyPreview: String? = null,
     val contentType: String? = null,
     val durationMs: Long,
 ) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is NetstatResponse) return false
-        return code == other.code &&
-            headers == other.headers &&
-            body.contentEquals(other.body) &&
-            contentType == other.contentType &&
-            durationMs == other.durationMs
-    }
-
-    override fun hashCode(): Int {
-        var result = code.hashCode()
-        result = 31 * result + headers.hashCode()
-        result = 31 * result + (body?.contentHashCode() ?: 0)
-        result = 31 * result + (contentType?.hashCode() ?: 0)
-        result = 31 * result + durationMs.hashCode()
-        return result
+    companion object {
+        @JvmStatic
+        fun fromBody(
+            code: Int,
+            headers: Map<String, List<String>> = emptyMap(),
+            body: ByteArray? = null,
+            contentType: String? = null,
+            durationMs: Long = 0L,
+        ): NetstatResponse = NetstatResponse(
+            code = code,
+            headers = headers,
+            bodyRef = body?.let { NetstatInitializer.writeBody(it) },
+            bodySize = body?.size?.toLong() ?: 0L,
+            bodyPreview = NetstatInitializer.extractBodyPreview(body),
+            contentType = contentType,
+            durationMs = durationMs,
+        )
     }
 }

@@ -5,6 +5,7 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.notification.NetstatNotificationManager
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,7 @@ internal class NetstatInterceptor @Inject constructor(
     private val config: NetstatConfig,
     private val scope: CoroutineScope,
     private val notificationManager: NetstatNotificationManager,
+    private val bodyStorage: BodyStorage,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -34,7 +36,10 @@ internal class NetstatInterceptor @Inject constructor(
 
         if (shouldSkip(request)) return chain.proceed(request)
 
-        val netstatRequest = captureRequest(request)
+        // If the application interceptor already captured (and persisted) the request body, reuse
+        // it — otherwise this would re-read the OkHttp body and write a second orphaned file.
+        val netstatRequest = request.tag(NetstatCapturedRequest::class.java)?.request
+            ?: captureRequest(request)
         val callerTags = request.tag(NetstatTags::class.java)?.tags ?: Netstat.getCurrentTags()
         val tags = callerTags + evaluateTagRules(netstatRequest, null)
         val transactionId = request.tag(NetstatTransactionId::class.java)?.id
@@ -58,7 +63,9 @@ internal class NetstatInterceptor @Inject constructor(
         val netstatResponse = NetstatResponse(
             code = response.code,
             headers = redactHeaders(response.headers),
-            body = responseBodyBytes,
+            bodyRef = responseBodyBytes?.let { bodyStorage.write(it) },
+            bodySize = responseBodyBytes?.size?.toLong() ?: 0L,
+            bodyPreview = BodyStorage.extractPreview(responseBodyBytes),
             contentType = contentType,
             durationMs = durationMs,
         )
@@ -76,23 +83,20 @@ internal class NetstatInterceptor @Inject constructor(
     }
 
     private fun captureRequest(request: Request): NetstatRequest {
-        val bodyBytes = request.body?.let { body ->
-            if (body.contentLength() > config.maxBodySize) {
-                val buffer = Buffer()
-                body.writeTo(buffer)
-                buffer.readByteArray(config.maxBodySize)
-            } else {
-                val buffer = Buffer()
-                body.writeTo(buffer)
-                buffer.readByteArray()
+        val body = request.body
+        val writeResult = body?.let {
+            bodyStorage.writeStream(maxBytes = config.maxBodySize) { sink ->
+                it.writeTo(sink)
             }
         }
         return NetstatRequest(
             method = request.method,
             url = request.url.toString(),
             headers = redactHeaders(request.headers),
-            body = bodyBytes,
-            contentType = request.body?.contentType()?.toString(),
+            bodyRef = writeResult?.ref,
+            bodySize = writeResult?.size ?: 0L,
+            bodyPreview = writeResult?.preview,
+            contentType = body?.contentType()?.toString(),
         )
     }
 
@@ -103,7 +107,11 @@ internal class NetstatInterceptor @Inject constructor(
         } catch (_: IllegalStateException) {
             return null
         }
-        try { source.request(Long.MAX_VALUE) } catch (_: IllegalStateException) { return null }
+        try {
+            source.request(Long.MAX_VALUE)
+        } catch (_: IllegalStateException) {
+            return null
+        }
         var buffer = source.buffer.clone()
 
         val encoding = response.header("Content-Encoding")

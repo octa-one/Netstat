@@ -34,6 +34,15 @@ internal object NetstatInitializer {
         delegate?.logTransaction(request, response, tags)
     }
 
+    fun writeBody(bytes: ByteArray): String {
+        return delegate?.writeBody(bytes)
+            ?: error("Netstat internal module not initialized")
+    }
+
+    fun extractBodyPreview(bytes: ByteArray?): String? {
+        return delegate?.extractBodyPreview(bytes)
+    }
+
     fun getLaunchIntent(context: Context): Intent {
         return delegate?.getLaunchIntent(context)
             ?: error("Netstat internal module not initialized")
@@ -65,6 +74,8 @@ internal interface NetstatDelegate {
     fun createErrorInterceptor(): okhttp3.Interceptor
     fun configureOkHttp(builder: okhttp3.OkHttpClient.Builder): okhttp3.OkHttpClient.Builder
     fun logTransaction(request: NetstatRequest, response: NetstatResponse, tags: List<String>)
+    fun writeBody(bytes: ByteArray): String
+    fun extractBodyPreview(bytes: ByteArray?): String?
     fun getLaunchIntent(context: Context): Intent
     fun clearAll()
     fun wrapWebSocketListener(listener: okhttp3.WebSocketListener, tags: List<String>): okhttp3.WebSocketListener

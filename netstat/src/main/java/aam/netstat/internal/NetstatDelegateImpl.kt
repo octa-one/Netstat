@@ -5,6 +5,7 @@ import aam.netstat.api.NetstatDelegate
 import aam.netstat.api.NetstatInitializer
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
+import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.di.DaggerNetstatComponent
 import aam.netstat.internal.di.NetstatComponent
 import aam.netstat.internal.interceptor.NetstatWebSocket
@@ -55,6 +56,10 @@ internal object NetstatDelegateImpl : NetstatDelegate {
             }
         }
     }
+
+    override fun writeBody(bytes: ByteArray): String = component.bodyStorage().write(bytes)
+
+    override fun extractBodyPreview(bytes: ByteArray?): String? = BodyStorage.extractPreview(bytes)
 
     override fun getLaunchIntent(context: Context): Intent {
         return Intent(context, aam.netstat.internal.ui.NetstatActivity::class.java).apply {

@@ -42,8 +42,6 @@ internal class TransactionRepository @Inject constructor(
 
     suspend fun saveInProgressTransaction(request: NetstatRequest): Long {
         val uri = URI(request.url)
-        val requestBodyRef = request.body?.let { bodyStorage.write(it) }
-        val requestPreview = BodyStorage.extractPreview(request.body)
 
         val transactionId = dao.insertTransaction(
             TransactionEntity(
@@ -62,10 +60,10 @@ internal class TransactionRepository @Inject constructor(
                 path = uri.path ?: "",
                 scheme = uri.scheme ?: "",
                 headers = serializeHeaders(request.headers),
-                bodyRef = requestBodyRef,
-                bodyPreview = requestPreview,
+                bodyRef = request.bodyRef,
+                bodyPreview = request.bodyPreview,
                 contentType = request.contentType,
-                size = request.body?.size?.toLong() ?: 0L,
+                size = request.bodySize,
             )
         )
 
@@ -83,8 +81,6 @@ internal class TransactionRepository @Inject constructor(
         errorMessage: String? = null,
         certificateChain: String? = null,
     ) {
-        val responseBodyRef = response.body?.let { bodyStorage.write(it) }
-        val responsePreview = BodyStorage.extractPreview(response.body)
         val requestHeaders = serializeHeaders(request.headers)
         val responseHeaders = serializeHeaders(response.headers)
         val status = when {
@@ -103,10 +99,10 @@ internal class TransactionRepository @Inject constructor(
                 transactionId = transactionId,
                 statusCode = response.code,
                 headers = responseHeaders,
-                bodyRef = responseBodyRef,
-                bodyPreview = responsePreview,
+                bodyRef = response.bodyRef,
+                bodyPreview = response.bodyPreview,
                 contentType = response.contentType,
-                size = response.body?.size?.toLong() ?: 0L,
+                size = response.bodySize,
                 durationMs = response.durationMs,
                 tlsVersion = tlsVersion,
                 cipherSuite = cipherSuite,
@@ -118,15 +114,14 @@ internal class TransactionRepository @Inject constructor(
             dao.insertTags(tags.map { TransactionTagEntity(transactionId, it) })
         }
 
-        val requestPreview = BodyStorage.extractPreview(request.body)
         dao.insertSearchContent(
             TransactionSearchContent(
                 transactionId = transactionId,
                 url = request.url,
                 requestHeaders = requestHeaders,
                 responseHeaders = responseHeaders,
-                requestBodyPreview = requestPreview ?: "",
-                responseBodyPreview = responsePreview ?: "",
+                requestBodyPreview = request.bodyPreview ?: "",
+                responseBodyPreview = response.bodyPreview ?: "",
             )
         )
     }
@@ -142,10 +137,6 @@ internal class TransactionRepository @Inject constructor(
         certificateChain: String? = null,
     ): Long {
         val uri = URI(request.url)
-        val requestBodyRef = request.body?.let { bodyStorage.write(it) }
-        val responseBodyRef = response.body?.let { bodyStorage.write(it) }
-        val requestPreview = BodyStorage.extractPreview(request.body)
-        val responsePreview = BodyStorage.extractPreview(response.body)
         val status = when {
             errorType != null -> "failed"
             response.code >= 400 -> "error"
@@ -174,10 +165,10 @@ internal class TransactionRepository @Inject constructor(
                 path = uri.path ?: "",
                 scheme = uri.scheme ?: "",
                 headers = requestHeaders,
-                bodyRef = requestBodyRef,
-                bodyPreview = requestPreview,
+                bodyRef = request.bodyRef,
+                bodyPreview = request.bodyPreview,
                 contentType = request.contentType,
-                size = request.body?.size?.toLong() ?: 0L,
+                size = request.bodySize,
             )
         )
 
@@ -186,10 +177,10 @@ internal class TransactionRepository @Inject constructor(
                 transactionId = transactionId,
                 statusCode = response.code,
                 headers = responseHeaders,
-                bodyRef = responseBodyRef,
-                bodyPreview = responsePreview,
+                bodyRef = response.bodyRef,
+                bodyPreview = response.bodyPreview,
                 contentType = response.contentType,
-                size = response.body?.size?.toLong() ?: 0L,
+                size = response.bodySize,
                 durationMs = response.durationMs,
                 tlsVersion = tlsVersion,
                 cipherSuite = cipherSuite,
@@ -207,8 +198,8 @@ internal class TransactionRepository @Inject constructor(
                 url = request.url,
                 requestHeaders = requestHeaders,
                 responseHeaders = responseHeaders,
-                requestBodyPreview = requestPreview ?: "",
-                responseBodyPreview = responsePreview ?: "",
+                requestBodyPreview = request.bodyPreview ?: "",
+                responseBodyPreview = response.bodyPreview ?: "",
             )
         )
 

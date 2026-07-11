@@ -5,6 +5,7 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.notification.NetstatNotificationManager
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ internal class NetstatErrorInterceptor @Inject constructor(
     private val networkInterceptor: NetstatInterceptor,
     private val scope: CoroutineScope,
     private val notificationManager: NetstatNotificationManager,
+    private val bodyStorage: BodyStorage,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -56,10 +58,12 @@ internal class NetstatErrorInterceptor @Inject constructor(
             return proceedWithoutTracking(chain, request, callerTags)
         }
 
-        // Attach transactionId and caller tags to the request for the network interceptor
+        // Attach transactionId, caller tags, and the already-captured request (so the network
+        // interceptor doesn't re-read and re-persist the body).
         val taggedRequest = request.newBuilder()
             .tag(NetstatTags::class.java, NetstatTags(callerTags))
             .tag(NetstatTransactionId::class.java, NetstatTransactionId(transactionId))
+            .tag(NetstatCapturedRequest::class.java, NetstatCapturedRequest(netstatRequest))
             .build()
 
         val startMs = SystemClock.elapsedRealtime()
@@ -108,8 +112,6 @@ internal class NetstatErrorInterceptor @Inject constructor(
                 val emptyResponse = NetstatResponse(
                     code = 0,
                     headers = emptyMap(),
-                    body = null,
-                    contentType = null,
                     durationMs = durationMs,
                 )
                 repository.completeHttpTransaction(
@@ -137,7 +139,9 @@ internal class NetstatErrorInterceptor @Inject constructor(
         val netstatResponse = NetstatResponse(
             code = response.code,
             headers = redactHeaders(response.headers),
-            body = responseBodyBytes,
+            bodyRef = responseBodyBytes?.let { bodyStorage.write(it) },
+            bodySize = responseBodyBytes?.size?.toLong() ?: 0L,
+            bodyPreview = BodyStorage.extractPreview(responseBodyBytes),
             contentType = contentType,
             durationMs = durationMs,
         )
@@ -167,18 +171,20 @@ internal class NetstatErrorInterceptor @Inject constructor(
     }
 
     private fun captureRequest(request: okhttp3.Request): NetstatRequest {
-        val bodyBytes = request.body?.let { body ->
-            val buffer = Buffer()
-            body.writeTo(buffer)
-            if (buffer.size > config.maxBodySize) buffer.readByteArray(config.maxBodySize)
-            else buffer.readByteArray()
+        val body = request.body
+        val writeResult = body?.let {
+            bodyStorage.writeStream(maxBytes = config.maxBodySize) { sink ->
+                it.writeTo(sink)
+            }
         }
         return NetstatRequest(
             method = request.method,
             url = request.url.toString(),
             headers = redactHeaders(request.headers),
-            body = bodyBytes,
-            contentType = request.body?.contentType()?.toString(),
+            bodyRef = writeResult?.ref,
+            bodySize = writeResult?.size ?: 0L,
+            bodyPreview = writeResult?.preview,
+            contentType = body?.contentType()?.toString(),
         )
     }
 
