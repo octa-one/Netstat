@@ -1,9 +1,10 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
-import aam.netstat.api.Netstat
 import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
+import aam.netstat.internal.NetstatRuntime
+import aam.netstat.internal.data.PhaseTimingResult
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.notification.NetstatNotificationManager
@@ -18,8 +19,6 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.GzipSource
 import java.io.IOException
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Application-level interceptor that captures requests the network interceptor cannot see:
@@ -29,8 +28,7 @@ import javax.inject.Singleton
  * Successful network responses pass through here untouched — [NetstatInterceptor] handles those
  * as a network interceptor with access to TLS/certificate info via chain.connection().
  */
-@Singleton
-internal class NetstatErrorInterceptor @Inject constructor(
+internal class NetstatErrorInterceptor(
     private val repository: TransactionRepository,
     private val config: NetstatConfig,
     private val networkInterceptor: NetstatInterceptor,
@@ -40,14 +38,14 @@ internal class NetstatErrorInterceptor @Inject constructor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (Netstat.isPaused) return chain.proceed(chain.request())
+        if (NetstatRuntime.isPaused) return chain.proceed(chain.request())
 
         val request = chain.request()
 
         if (networkInterceptor.shouldSkip(request)) return chain.proceed(request)
 
         // Capture request and tags on the caller's thread (ThreadLocal)
-        val callerTags = Netstat.getCurrentTags()
+        val callerTags = NetstatRuntime.currentTags()
         val netstatRequest = captureRequest(request)
 
         // Save in-progress transaction before the network call
@@ -72,7 +70,8 @@ internal class NetstatErrorInterceptor @Inject constructor(
             response = chain.proceed(taggedRequest)
         } catch (e: IOException) {
             val durationMs = SystemClock.elapsedRealtime() - startMs
-            completeWithError(transactionId, netstatRequest, durationMs, e, callerTags)
+            val timings = CallTimingRegistry.peek(chain.call())
+            completeWithError(transactionId, netstatRequest, durationMs, e, callerTags, timings)
             throw e
         }
 
@@ -80,7 +79,8 @@ internal class NetstatErrorInterceptor @Inject constructor(
         // the network interceptor never fired, so we need to complete it here.
         if (response.networkResponse == null) {
             val durationMs = SystemClock.elapsedRealtime() - startMs
-            return completeCachedResponse(transactionId, netstatRequest, response, durationMs, callerTags)
+            val timings = CallTimingRegistry.peek(chain.call())
+            return completeCachedResponse(transactionId, netstatRequest, response, durationMs, callerTags, timings)
         }
 
         // Network response — the network interceptor will complete it
@@ -104,6 +104,7 @@ internal class NetstatErrorInterceptor @Inject constructor(
         durationMs: Long,
         e: IOException,
         callerTags: List<String>,
+        timings: PhaseTimingResult?,
     ) {
         val tags = callerTags + networkInterceptor.evaluateTagRules(netstatRequest, null)
 
@@ -118,6 +119,7 @@ internal class NetstatErrorInterceptor @Inject constructor(
                     transactionId, netstatRequest, emptyResponse, tags,
                     errorType = e.javaClass.simpleName,
                     errorMessage = e.message,
+                    timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
@@ -132,6 +134,7 @@ internal class NetstatErrorInterceptor @Inject constructor(
         response: Response,
         durationMs: Long,
         callerTags: List<String>,
+        timings: PhaseTimingResult?,
     ): Response {
         val responseBodyBytes = readResponseBody(response)
         val contentType = response.header("Content-Type")
@@ -154,6 +157,7 @@ internal class NetstatErrorInterceptor @Inject constructor(
             try {
                 repository.completeHttpTransaction(
                     transactionId, netstatRequest, netstatResponse, tags.distinct(),
+                    timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {

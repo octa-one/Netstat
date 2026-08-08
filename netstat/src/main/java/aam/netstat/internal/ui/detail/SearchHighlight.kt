@@ -1,11 +1,11 @@
 package aam.netstat.internal.ui.detail
 
-import androidx.compose.ui.graphics.Color
+import aam.netstat.internal.ui.theme.NetstatColors
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 
-internal val SearchHighlightColor = Color(0xFFFFEB3B).copy(alpha = 0.5f)
+internal val SearchHighlightColor = NetstatColors.SearchHighlight
 private val HighlightStyle = SpanStyle(background = SearchHighlightColor)
 
 internal fun highlightSearch(text: String, query: String?): AnnotatedString {

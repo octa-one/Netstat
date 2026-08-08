@@ -1,5 +1,6 @@
 package aam.netstat.internal.data.db
 
+import androidx.annotation.RestrictTo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -15,7 +16,8 @@ import androidx.room.PrimaryKey
     )],
     indices = [Index("transactionId")],
 )
-internal data class WebSocketFrameEntity(
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+data class WebSocketFrameEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val transactionId: Long,
     val timestamp: Long,

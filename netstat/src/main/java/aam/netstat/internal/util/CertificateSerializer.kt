@@ -1,14 +1,16 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.internal.util
 
 import aam.netstat.internal.ui.detail.tls.CertificateInfo
 import aam.netstat.internal.ui.detail.tls.serializeCertificateChain
+import androidx.annotation.RestrictTo
 import java.security.MessageDigest
 import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-internal object CertificateSerializer {
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+object CertificateSerializer {
 
     private val isoFormat: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC)

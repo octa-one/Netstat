@@ -8,12 +8,10 @@ import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.di.DaggerNetstatComponent
 import aam.netstat.internal.di.NetstatComponent
-import aam.netstat.internal.interceptor.NetstatWebSocket
-import aam.netstat.internal.interceptor.NetstatWebSocketListener
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import okhttp3.Interceptor
 
 internal object NetstatDelegateImpl : NetstatDelegate {
 
@@ -33,16 +31,6 @@ internal object NetstatDelegateImpl : NetstatDelegate {
                 show(0, 0)
             }
         }
-    }
-
-    override fun createInterceptor(): Interceptor = component.networkInterceptor()
-
-    override fun createErrorInterceptor(): Interceptor = component.errorInterceptor()
-
-    override fun configureOkHttp(builder: okhttp3.OkHttpClient.Builder): okhttp3.OkHttpClient.Builder {
-        return builder
-            .addInterceptor(component.errorInterceptor())
-            .addNetworkInterceptor(component.networkInterceptor())
     }
 
     override fun logTransaction(request: NetstatRequest, response: NetstatResponse, tags: List<String>) {
@@ -74,23 +62,5 @@ internal object NetstatDelegateImpl : NetstatDelegate {
                 component.notificationManager().show(0, 0)
             }
         }
-    }
-
-    override fun wrapWebSocketListener(
-        listener: okhttp3.WebSocketListener,
-        tags: List<String>,
-    ): okhttp3.WebSocketListener {
-        return component.webSocketListenerFactory().create(listener, tags)
-    }
-
-    override fun newWebSocket(
-        client: okhttp3.OkHttpClient,
-        request: okhttp3.Request,
-        listener: okhttp3.WebSocketListener,
-        tags: List<String>,
-    ): okhttp3.WebSocket {
-        val netstatListener = component.webSocketListenerFactory().create(listener, tags)
-        val ws = client.newWebSocket(request, netstatListener)
-        return NetstatWebSocket(ws, netstatListener)
     }
 }

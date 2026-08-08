@@ -4,9 +4,6 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.NetstatDatabase
-import aam.netstat.internal.interceptor.NetstatErrorInterceptor
-import aam.netstat.internal.interceptor.NetstatInterceptor
-import aam.netstat.internal.interceptor.NetstatWebSocketListener
 import aam.netstat.internal.notification.NetstatNotificationManager
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.detail.WebSocketFrameDetailViewModel
@@ -30,9 +27,6 @@ internal interface NetstatComponent {
     fun repository(): TransactionRepository
     fun bodyStorage(): BodyStorage
     fun notificationManager(): NetstatNotificationManager
-    fun networkInterceptor(): NetstatInterceptor
-    fun errorInterceptor(): NetstatErrorInterceptor
-    fun webSocketListenerFactory(): NetstatWebSocketListener.Factory
 
     fun transactionListViewModel(): TransactionListViewModel
     fun transactionDetailViewModelFactory(): TransactionDetailViewModel.Factory

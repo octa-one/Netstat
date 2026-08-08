@@ -44,6 +44,8 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.sink
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,7 +147,7 @@ private suspend fun doExport(
 private fun shareText(context: Context, text: String, format: ExportFormat) {
     val exportDir = File(context.cacheDir, "netstat_exports").apply { mkdirs() }
     val file = File(exportDir, "netstat_export.${format.extension}")
-    file.writeText(text)
+    file.sink().buffer().use { it.writeUtf8(text) }
 
     val uri = FileProvider.getUriForFile(
         context,

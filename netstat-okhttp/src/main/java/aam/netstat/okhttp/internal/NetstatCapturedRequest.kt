@@ -1,4 +1,4 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
 import aam.netstat.api.NetstatRequest
 

@@ -22,7 +22,10 @@ internal data class HttpResponseEntity(
     val contentType: String?,
     val size: Long,
     val durationMs: Long,
+    /** Real negotiated TLS version, e.g. "TLSv1.3" (from `Handshake.tlsVersion`). */
     val tlsVersion: String?,
     val cipherSuite: String?,
+    /** Negotiated HTTP/ALPN protocol, e.g. "h2" / "http/1.1" (from `Connection.protocol()`). */
+    val httpProtocol: String? = null,
     val certificateChain: String? = null,
 )

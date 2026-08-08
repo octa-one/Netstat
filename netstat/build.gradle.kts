@@ -13,6 +13,7 @@ android {
     }
     defaultConfig {
         minSdk = 28
+        consumerProguardFiles("consumer-rules.pro")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -26,6 +27,8 @@ android {
 dependencies {
     // Core
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.annotation)
+    implementation(libs.androidx.collection)
 
     // Room
     implementation(libs.androidx.room.runtime)
@@ -55,13 +58,19 @@ dependencies {
     // Lifecycle
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
-    // OkHttp — compileOnly so consumer provides their own version
-    compileOnly(libs.okhttp)
-
     // Moshi — streaming JSON + codegen adapters
     implementation(libs.moshi)
     ksp(libs.moshi.codegen)
 
+    // Okio — streaming I/O for body capture + exports (previously transitive via Moshi/OkHttp)
+    implementation(libs.okio)
+
     implementation(libs.dagger)
     ksp(libs.dagger.compiler)
+
+    // Coroutines — Flow-based incremental text search (FileTextSearcher)
+    implementation(libs.kotlinx.coroutines.core)
+
+    // Unit tests (JVM only) for the text-search engine
+    testImplementation(libs.junit)
 }

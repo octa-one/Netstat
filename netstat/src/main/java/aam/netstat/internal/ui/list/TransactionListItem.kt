@@ -1,18 +1,20 @@
 package aam.netstat.internal.ui.list
 
 import aam.netstat.internal.data.db.TransactionSummary
-import aam.netstat.internal.ui.theme.CodeFontFamily
-import aam.netstat.internal.ui.theme.StatusFailed
-import aam.netstat.internal.ui.theme.StatusGray
-import aam.netstat.internal.ui.theme.StatusGreen
-import aam.netstat.internal.ui.theme.StatusRed
-import aam.netstat.internal.ui.theme.StatusYellow
+import aam.netstat.internal.ui.common.MethodBadge
+import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.StatusBadge
+import aam.netstat.internal.ui.common.TagChip
+import aam.netstat.internal.ui.theme.MetaText
+import aam.netstat.internal.ui.theme.MonoFamily
+import aam.netstat.internal.ui.theme.NetstatColors
+import aam.netstat.internal.ui.theme.NetstatShapes
+import aam.netstat.internal.ui.theme.NetstatType
+import aam.netstat.internal.ui.theme.statusColors
+import aam.netstat.internal.ui.theme.wsDirectionColors
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,24 +22,34 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import aam.netstat.internal.ui.preview.PreviewData
-import aam.netstat.internal.ui.theme.NetstatTheme
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import aam.netstat.internal.ui.preview.PreviewData
+import aam.netstat.internal.ui.theme.NetstatTheme
+import androidx.compose.foundation.layout.Column
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val CLOCK_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
 @Composable
 internal fun TransactionListItem(
@@ -46,125 +58,141 @@ internal fun TransactionListItem(
     searchQuery: String? = null,
 ) {
     val isFailed = summary.status == "failed"
-    val isInProgress = summary.status == "in_progress"
-    val highlightColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)
+    val method = if (summary.isFrame) "WS" else (summary.method ?: "")
+    val searchActive = !searchQuery.isNullOrBlank()
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (isFailed) Modifier.background(StatusFailed.copy(alpha = 0.06f)) else Modifier
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+    NetstatCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = highlightText(summary.method ?: "", searchQuery, highlightColor),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = CodeFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        isFailed -> StatusFailed
-                        isInProgress -> StatusGray
-                        else -> statusColor(summary.statusCode)
-                    },
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = highlightText(summary.path ?: summary.url ?: "", searchQuery, highlightColor),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                when {
-                    isInProgress -> CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    isFailed -> Text(
-                        text = summary.errorType ?: "Failed",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = CodeFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = StatusFailed,
-                        maxLines = 1,
-                    )
-                    else -> summary.statusCode?.let { code ->
-                        Text(
-                            text = code.toString(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = CodeFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = statusColor(code),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                }
-                if (!isInProgress) {
-                    summary.durationMs?.let { ms ->
-                        if (ms > 0) {
-                            if (!isFailed) Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = formatDuration(ms),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        // Row 1 — method, path, status
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodBadge(method)
+            Spacer(Modifier.width(8.dp))
             Text(
-                text = highlightText(summary.host ?: "", searchQuery, highlightColor),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = highlightText(summary.path ?: summary.url ?: "", searchQuery),
+                style = if (searchActive) NetstatType.Value else NetstatType.CardTitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            Spacer(Modifier.width(8.dp))
+            when {
+                // WS frame rows: a RECV/SENT direction badge in place of the status slot.
+                summary.isFrame -> WsDirectionBadge(summary.status)
+                // Search results (1h): bare colored status text, no chip background.
+                searchActive -> BareStatusText(summary.statusCode, summary.status)
+                else -> StatusBadge(statusCode = summary.statusCode, status = summary.status)
+            }
+        }
+
+        Spacer(Modifier.height(9.dp))
+
+        // Row 2 — host · size · time  +  tags
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = highlightText(summary.host ?: "", searchQuery),
+                style = NetstatType.Meta,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             val totalSize = (summary.requestSize ?: 0L) + (summary.responseSize ?: 0L)
             if (totalSize > 0) {
+                MetaDot()
+                MetaText(formatSize(totalSize))
+            }
+            MetaDot()
+            MetaText(CLOCK_FORMAT.format(Instant.ofEpochMilli(summary.timestamp)))
+            Spacer(Modifier.weight(1f))
+            val tags = summary.tagList()
+            tags.take(2).forEach { tag ->
+                Spacer(Modifier.width(6.dp))
+                TagChip(tag, compact = true)
+            }
+        }
+
+        // Failure banner
+        if (isFailed) {
+            Spacer(Modifier.height(9.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(NetstatShapes.Chip)
+                    .background(NetstatColors.ErrorRowBg)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = NetstatColors.Error,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(7.dp))
                 Text(
-                    text = formatSize(totalSize),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = summary.errorType ?: summary.errorMessage ?: "Request failed",
+                    fontFamily = MonoFamily,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = NetstatColors.Error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        val tagList = summary.tagList()
-        if (tagList.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                tagList.forEach { tag ->
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
-                    )
-                }
-            }
-        }
     }
-    HorizontalDivider()
 }
 
-private fun highlightText(text: String, query: String?, highlightColor: Color): AnnotatedString {
+/** RECV/SENT direction badge for a WebSocket frame row (design 1b). */
+@Composable
+private fun WsDirectionBadge(direction: String?) {
+    val role = wsDirectionColors(direction)
+    val isSent = direction?.lowercase() in setOf("sent", "send", "outgoing")
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(role.container)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (isSent) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+            contentDescription = null,
+            tint = role.content,
+            modifier = Modifier.size(11.dp),
+        )
+        Spacer(Modifier.width(3.dp))
+        Text(
+            text = if (isSent) "SENT" else "RECV",
+            style = NetstatType.Badge.copy(color = role.content),
+        )
+    }
+}
+
+/** Bare colored status text (no chip) used in search-result rows (design 1h). */
+@Composable
+private fun BareStatusText(statusCode: Int?, status: String) {
+    val role = statusColors(statusCode, status)
+    val label = when {
+        status == "failed" -> "FAILED"
+        status == "in_progress" || statusCode == null -> "···"
+        else -> statusCode.toString()
+    }
+    Text(
+        text = label,
+        style = NetstatType.BadgeLarge.copy(color = role.content),
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun MetaDot() {
+    Text(" · ", fontSize = 12.sp, color = NetstatColors.Outline)
+}
+
+private fun highlightText(text: String, query: String?): AnnotatedString {
     if (query.isNullOrBlank() || text.isBlank()) return AnnotatedString(text)
     return buildAnnotatedString {
         append(text)
@@ -174,19 +202,13 @@ private fun highlightText(text: String, query: String?, highlightColor: Color): 
         while (true) {
             val index = lowerText.indexOf(lowerQuery, start)
             if (index < 0) break
-            addStyle(SpanStyle(background = highlightColor, fontWeight = FontWeight.Bold), index, index + query.length)
+            addStyle(
+                SpanStyle(background = NetstatColors.SearchHighlight),
+                index,
+                index + query.length,
+            )
             start = index + query.length
         }
-    }
-}
-
-private fun statusColor(code: Int?): androidx.compose.ui.graphics.Color {
-    return when {
-        code == null -> StatusGray
-        code in 200..299 -> StatusGreen
-        code in 300..399 -> StatusYellow
-        code >= 400 -> StatusRed
-        else -> StatusGray
     }
 }
 
@@ -197,47 +219,41 @@ internal fun formatDuration(ms: Long): String = when {
 }
 
 internal fun formatSize(bytes: Long): String = when {
-    bytes < 1024 -> "${bytes}B"
-    bytes < 1024 * 1024 -> "%.1fKB".format(bytes / 1024.0)
-    else -> "%.1fMB".format(bytes / (1024.0 * 1024.0))
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
 private fun TransactionListItemSuccessPreview() {
-    NetstatTheme {
-        TransactionListItem(summary = PreviewData.summary200, onClick = {})
-    }
+    NetstatTheme { NetstatListPreviewFrame { TransactionListItem(summary = PreviewData.summary200, onClick = {}) } }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
 private fun TransactionListItemPostPreview() {
-    NetstatTheme {
-        TransactionListItem(summary = PreviewData.summaryPost, onClick = {})
-    }
+    NetstatTheme { NetstatListPreviewFrame { TransactionListItem(summary = PreviewData.summaryPost, onClick = {}) } }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
 private fun TransactionListItem404Preview() {
-    NetstatTheme {
-        TransactionListItem(summary = PreviewData.summary404, onClick = {})
-    }
+    NetstatTheme { NetstatListPreviewFrame { TransactionListItem(summary = PreviewData.summary404, onClick = {}) } }
 }
 
-@Preview(showBackground = true)
-@Composable
-private fun TransactionListItemInProgressPreview() {
-    NetstatTheme {
-        TransactionListItem(summary = PreviewData.summaryInProgress, onClick = {})
-    }
-}
-
-@Preview(showBackground = true)
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
 private fun TransactionListItemFailedPreview() {
-    NetstatTheme {
-        TransactionListItem(summary = PreviewData.summaryFailed, onClick = {})
-    }
+    NetstatTheme { NetstatListPreviewFrame { TransactionListItem(summary = PreviewData.summaryFailed, onClick = {}) } }
+}
+
+@Composable
+private fun NetstatListPreviewFrame(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .background(NetstatColors.Screen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
 }

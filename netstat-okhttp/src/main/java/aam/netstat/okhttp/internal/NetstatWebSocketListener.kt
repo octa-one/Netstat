@@ -1,12 +1,9 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.WebSocketFrameBuffer
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.WebSocketFrameEntity
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -15,18 +12,13 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 
-internal class NetstatWebSocketListener @AssistedInject constructor(
+internal class NetstatWebSocketListener(
     private val repository: TransactionRepository,
     private val bodyStorage: BodyStorage,
     private val scope: CoroutineScope,
-    @Assisted private val delegate: WebSocketListener,
-    @Assisted private val tags: List<String>,
+    private val delegate: WebSocketListener,
+    private val tags: List<String>,
 ) : WebSocketListener() {
-
-    @AssistedFactory
-    internal interface Factory {
-        fun create(delegate: WebSocketListener, tags: List<String>): NetstatWebSocketListener
-    }
 
     private val transactionIdDeferred = CompletableDeferred<Long>()
     private var frameBuffer: WebSocketFrameBuffer? = null
@@ -36,13 +28,13 @@ internal class NetstatWebSocketListener @AssistedInject constructor(
             try {
                 val id = repository.saveWebSocketTransaction(
                     url = webSocket.request().url.toString(),
-                    requestHeaders = webSocket.request().headers,
+                    requestHeaders = webSocket.request().headers.toHeaderMap(),
                     responseCode = response.code,
-                    responseHeaders = response.headers,
+                    responseHeaders = response.headers.toHeaderMap(),
                     tags = tags,
                 )
                 repository.updateTransactionStatus(id, "open")
-                frameBuffer = WebSocketFrameBuffer(repository.dao, scope)
+                frameBuffer = repository.newWebSocketFrameBuffer(scope)
                 transactionIdDeferred.complete(id)
             } catch (e: Exception) {
                 transactionIdDeferred.completeExceptionally(e)
@@ -150,6 +142,15 @@ internal class NetstatWebSocketListener @AssistedInject constructor(
                 )
             )
         }
+    }
+
+    // Deliberately not Headers.toMultimap(), which lowercases header names.
+    private fun okhttp3.Headers.toHeaderMap(): Map<String, List<String>> {
+        val map = mutableMapOf<String, List<String>>()
+        for (name in names()) {
+            map[name] = values(name)
+        }
+        return map
     }
 
     private fun formatPayloadSize(bytes: Long): String = when {

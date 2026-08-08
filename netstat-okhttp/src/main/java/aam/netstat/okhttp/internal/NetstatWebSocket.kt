@@ -1,4 +1,4 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
 import okhttp3.Request
 import okhttp3.WebSocket

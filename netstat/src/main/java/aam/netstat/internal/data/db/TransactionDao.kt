@@ -30,6 +30,12 @@ internal interface TransactionDao {
     @Insert
     suspend fun insertSearchContent(entity: TransactionSearchContent)
 
+    @Insert
+    suspend fun insertTiming(entity: TransactionTimingEntity)
+
+    @Query("SELECT * FROM transaction_timings WHERE transactionId = :id")
+    fun getTiming(id: Long): Flow<TransactionTimingEntity?>
+
     @Query(
         """
         SELECT t.id, t.type, t.timestamp, t.status,
@@ -163,6 +169,9 @@ internal interface TransactionDao {
 
     @RawQuery
     suspend fun getFilteredTransactionIds(query: SupportSQLiteQuery): List<TransactionEntity>
+
+    @RawQuery
+    suspend fun rawCount(query: SupportSQLiteQuery): Int
 
     @Query("SELECT id FROM transactions ORDER BY timestamp DESC")
     suspend fun getAllTransactionIds(): List<Long>

@@ -5,4 +5,5 @@ internal data class TransactionDetail(
     val request: HttpRequestEntity?,
     val response: HttpResponseEntity?,
     val tags: List<String>,
+    val timing: TransactionTimingEntity? = null,
 )

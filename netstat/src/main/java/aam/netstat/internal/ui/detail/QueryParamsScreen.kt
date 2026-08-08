@@ -2,7 +2,8 @@ package aam.netstat.internal.ui.detail
 
 import android.net.Uri
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.ui.theme.CodeFontFamily
+import aam.netstat.internal.ui.theme.NetstatColors
+import aam.netstat.internal.ui.theme.NetstatType
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,7 +59,7 @@ internal fun QueryParamsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Query Parameters") },
+                title = { Text("Query Parameters", style = NetstatType.ScreenTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -82,24 +83,19 @@ internal fun QueryParamsScreen(
                 Row(modifier = Modifier.padding(vertical = 2.dp)) {
                     Text(
                         text = "$name: ",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = CodeFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = NetstatType.Value.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = NetstatColors.Accent,
+                        ),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = CodeFontFamily,
-                    )
+                    Text(text = value, style = NetstatType.Value)
                 }
             }
             if (params.isEmpty()) {
                 Text(
                     text = "No query parameters",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = NetstatType.Body.copy(color = NetstatColors.TextMuted),
                 )
             }
         }
@@ -115,7 +111,7 @@ private fun QueryParamsScreenPreview() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Query Parameters") },
+                    title = { Text("Query Parameters", style = NetstatType.ScreenTitle) },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -134,17 +130,13 @@ private fun QueryParamsScreenPreview() {
                     Row(modifier = Modifier.padding(vertical = 2.dp)) {
                         Text(
                             text = "$name: ",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = CodeFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            style = NetstatType.Value.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = NetstatColors.Accent,
+                            ),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = value,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = CodeFontFamily,
-                        )
+                        Text(text = value, style = NetstatType.Value)
                     }
                 }
             }

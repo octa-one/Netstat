@@ -1,6 +1,7 @@
 package aam.netstat
 
 import aam.netstat.api.Netstat
+import aam.netstat.okhttp.NetstatOkHttp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val client by lazy {
-    Netstat.configureOkHttp(OkHttpClient.Builder()).build()
+    NetstatOkHttp.configure(OkHttpClient.Builder()).build()
 }
 
 private val NoopHandler = CoroutineExceptionHandler { _, _ -> }
@@ -156,7 +157,7 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
 
         DemoButton("Connection timeout") {
             scope.launch(Dispatchers.IO + NoopHandler) {
-                val timeoutClient = Netstat.configureOkHttp(OkHttpClient.Builder())
+                val timeoutClient = NetstatOkHttp.configure(OkHttpClient.Builder())
                     .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 timeoutClient.newCall(
@@ -179,7 +180,7 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
                     override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {}
                     override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {}
                 }
-                val ws = Netstat.newWebSocket(
+                val ws = NetstatOkHttp.newWebSocket(
                     client,
                     Request.Builder().url("wss://echo.websocket.org").build(),
                     wsListener,

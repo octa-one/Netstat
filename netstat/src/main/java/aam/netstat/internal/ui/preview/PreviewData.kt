@@ -118,6 +118,13 @@ internal object PreviewData {
         tags = emptyList(),
     )
 
+    val notFoundDetail = TransactionDetail(
+        transaction = transaction.copy(id = 6L, status = "error"),
+        request = request,
+        response = response.copy(statusCode = 404, bodyPreview = """{"error":"not_found"}""", size = 34L),
+        tags = listOf("api-v1"),
+    )
+
     val summary200 = TransactionSummary(
         id = 1L,
         type = "http",

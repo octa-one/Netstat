@@ -7,13 +7,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.RestrictTo
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class NetstatNotificationManager @Inject constructor(
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+class NetstatNotificationManager @Inject internal constructor(
     private val context: Context,
     private val config: NetstatConfig,
 ) {
@@ -24,7 +26,7 @@ internal class NetstatNotificationManager @Inject constructor(
 
     private var lastUpdateMs = 0L
 
-    fun createChannel() {
+    internal fun createChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Netstat Capture",
@@ -89,7 +91,7 @@ internal class NetstatNotificationManager @Inject constructor(
         }
     }
 
-    fun dismiss() {
+    internal fun dismiss() {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     }
 }

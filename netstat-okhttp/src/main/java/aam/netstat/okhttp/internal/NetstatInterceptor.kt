@@ -1,12 +1,14 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
-import aam.netstat.api.Netstat
 import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
+import aam.netstat.internal.NetstatRuntime
+import aam.netstat.internal.data.PhaseTimingResult
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.notification.NetstatNotificationManager
+import aam.netstat.internal.util.CertificateSerializer
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -17,11 +19,8 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.GzipSource
-import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
-internal class NetstatInterceptor @Inject constructor(
+internal class NetstatInterceptor(
     private val repository: TransactionRepository,
     private val config: NetstatConfig,
     private val scope: CoroutineScope,
@@ -30,7 +29,7 @@ internal class NetstatInterceptor @Inject constructor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (Netstat.isPaused) return chain.proceed(chain.request())
+        if (NetstatRuntime.isPaused) return chain.proceed(chain.request())
 
         val request = chain.request()
 
@@ -40,7 +39,7 @@ internal class NetstatInterceptor @Inject constructor(
         // it — otherwise this would re-read the OkHttp body and write a second orphaned file.
         val netstatRequest = request.tag(NetstatCapturedRequest::class.java)?.request
             ?: captureRequest(request)
-        val callerTags = request.tag(NetstatTags::class.java)?.tags ?: Netstat.getCurrentTags()
+        val callerTags = request.tag(NetstatTags::class.java)?.tags ?: NetstatRuntime.currentTags()
         val tags = callerTags + evaluateTagRules(netstatRequest, null)
         val transactionId = request.tag(NetstatTransactionId::class.java)?.id
 
@@ -48,17 +47,23 @@ internal class NetstatInterceptor @Inject constructor(
         val response = chain.proceed(request)
         val durationMs = SystemClock.elapsedRealtime() - startMs
 
-        // Extract TLS info — available because this runs as a network interceptor
-        val tlsVersion = chain.connection()?.protocol()?.toString()
-        val cipherSuite = chain.connection()?.handshake()?.cipherSuite?.javaName
-        val certificateChain = try {
-            chain.connection()?.handshake()?.peerCertificates?.let {
-                CertificateSerializer.serialize(it)
-            }
-        } catch (_: Exception) { null }
+        // Extract TLS + protocol info — available because this runs as a network interceptor.
+        // Note: connection().protocol() is the HTTP/ALPN protocol (h2, http/1.1), while
+        // handshake().tlsVersion is the real TLS version (TLSv1.3) — they are distinct fields.
+        val httpProtocol = chain.connection()?.protocol()?.toString()
+        val handshake = chain.connection()?.handshake()
+        val tlsVersion = handshake?.tlsVersion?.javaName
+        val cipherSuite = handshake?.cipherSuite?.javaName
+        val certificateChain = runCatching {
+            handshake?.peerCertificates?.let { CertificateSerializer.serialize(it) }
+        }.getOrNull()
 
         val responseBodyBytes = readResponseBody(response)
         val contentType = response.header("Content-Type")
+
+        // Read per-phase timing captured by the event listener (present only when the client was
+        // configured via configureOkHttp). Peeked after the body read so transfer timing is final.
+        val timings = CallTimingRegistry.peek(chain.call())
 
         val netstatResponse = NetstatResponse(
             code = response.code,
@@ -72,9 +77,9 @@ internal class NetstatInterceptor @Inject constructor(
 
         val allTags = tags + evaluateTagRules(netstatRequest, netstatResponse) - tags.toSet()
         if (transactionId != null) {
-            completeTransactionAsync(transactionId, netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
+            completeTransactionAsync(transactionId, netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, httpProtocol, certificateChain, timings)
         } else {
-            saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, certificateChain)
+            saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, httpProtocol, certificateChain, timings)
         }
 
         // Rebuild response so the app can still read the body
@@ -165,13 +170,15 @@ internal class NetstatInterceptor @Inject constructor(
         tags: List<String>,
         tlsVersion: String?,
         cipherSuite: String?,
+        httpProtocol: String?,
         certificateChain: String?,
+        timings: PhaseTimingResult?,
     ) {
         scope.launch {
             try {
                 repository.completeHttpTransaction(
-                    transactionId, request, response, tags, tlsVersion, cipherSuite,
-                    certificateChain = certificateChain,
+                    transactionId, request, response, tags, tlsVersion, cipherSuite, httpProtocol,
+                    certificateChain = certificateChain, timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {
@@ -186,13 +193,15 @@ internal class NetstatInterceptor @Inject constructor(
         tags: List<String>,
         tlsVersion: String?,
         cipherSuite: String?,
+        httpProtocol: String?,
         certificateChain: String?,
+        timings: PhaseTimingResult?,
     ) {
         scope.launch {
             try {
                 repository.saveHttpTransaction(
-                    request, response, tags, tlsVersion, cipherSuite,
-                    certificateChain = certificateChain,
+                    request, response, tags, tlsVersion, cipherSuite, httpProtocol,
+                    certificateChain = certificateChain, timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
             } catch (_: Exception) {

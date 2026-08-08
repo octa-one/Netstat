@@ -12,7 +12,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import aam.netstat.internal.ui.theme.NetstatTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -43,5 +45,19 @@ internal class ImageRenderer : BodyRenderer {
         } else {
             Text("Failed to decode image", modifier = modifier)
         }
+    }
+}
+
+// --- Previews ---
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun ImageRendererPreview() {
+    // 1x1 PNG; if layoutlib fails to decode, the renderer's fallback text is shown instead.
+    val png = java.util.Base64.getDecoder().decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    NetstatTheme {
+        ImageRenderer().Render(body = png, params = RenderParams(), modifier = Modifier)
     }
 }

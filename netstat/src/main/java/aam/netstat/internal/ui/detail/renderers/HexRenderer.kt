@@ -2,7 +2,8 @@ package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
-import aam.netstat.internal.ui.theme.CodeFontFamily
+import aam.netstat.internal.ui.theme.NetstatTheme
+import aam.netstat.internal.ui.theme.NetstatType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
 
 internal class HexRenderer : BodyRenderer {
     override fun canRender(contentType: String, body: ByteArray): Boolean {
@@ -34,9 +35,8 @@ internal class HexRenderer : BodyRenderer {
                 items(lines.size) { index ->
                     Text(
                         text = lines[index],
-                        fontFamily = CodeFontFamily,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        // Design's code role, theme-aware color for the hex dump.
+                        style = NetstatType.Code.copy(color = MaterialTheme.colorScheme.onSurface),
                     )
                 }
             }
@@ -66,4 +66,18 @@ private fun buildHexLines(body: ByteArray): List<String> {
         offset += 16
     }
     return lines
+}
+
+// --- Previews ---
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun HexRendererPreview() {
+    NetstatTheme {
+        HexRenderer().Render(
+            body = "Hello Netstat! This is a binary body preview.".toByteArray(),
+            params = RenderParams(),
+            modifier = Modifier,
+        )
+    }
 }

@@ -2,13 +2,15 @@ package aam.netstat.internal.data
 
 import aam.netstat.internal.data.db.TransactionDao
 import aam.netstat.internal.data.db.WebSocketFrameEntity
+import androidx.annotation.RestrictTo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal class WebSocketFrameBuffer(
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+class WebSocketFrameBuffer internal constructor(
     private val dao: TransactionDao,
     private val scope: CoroutineScope,
     private val flushIntervalMs: Long = 500L,

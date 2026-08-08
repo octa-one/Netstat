@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 
 internal data class SyntaxColors(
     val key: Color,
@@ -12,15 +13,19 @@ internal data class SyntaxColors(
     val boolean_: Color,
     val null_: Color,
     val brace: Color,
+    /** Faint colour for the collapsed-node summary ("… N more items"). */
+    val muted: Color,
 ) {
     companion object {
+        // Matches the Netstat.dc.html JSON sample palette.
         val Light = SyntaxColors(
-            key = Color(0xFF9876AA),
-            string = Color(0xFF6A8759),
-            number = Color(0xFF6897BB),
-            boolean_ = Color(0xFFCC7832),
-            null_ = Color(0xFF808080),
-            brace = Color(0xFF3C3F41),
+            key = Color(0xFF1652C9),
+            string = Color(0xFF0F7B3D),
+            number = Color(0xFFB3541E),
+            boolean_ = Color(0xFF7B3FB5),
+            null_ = Color(0xFFB3541E),
+            brace = Color(0xFF5A5D66),
+            muted = Color(0xFF9599A2),
         )
         val Dark = SyntaxColors(
             key = Color(0xFFCE93D8),
@@ -29,6 +34,7 @@ internal data class SyntaxColors(
             boolean_ = Color(0xFFFFCC80),
             null_ = Color(0xFFBDBDBD),
             brace = Color(0xFFE0E0E0),
+            muted = Color(0xFF9599A2),
         )
     }
 }
@@ -39,104 +45,134 @@ internal fun flattenJson(
     colors: SyntaxColors = SyntaxColors.Light,
 ): List<JsonLine> {
     val lines = mutableListOf<JsonLine>()
-    flattenNode(node, 0, "$", "", collapsed, colors, lines)
+    emitValue(key = null, node = node, depth = 0, path = "$", id = "root", collapsed = collapsed, c = colors, lines = lines, trailingComma = false)
     return lines
 }
 
-private fun flattenNode(
+/**
+ * Emits one or more [JsonLine]s for a value. A keyed object/array renders its opener
+ * on a single line (`▾ "data": {`); primitives render inline as `"key": value`.
+ */
+private fun emitValue(
+    key: String?,
     node: JsonNode,
     depth: Int,
     path: String,
-    nodeId: String,
+    id: String,
     collapsed: Set<String>,
     c: SyntaxColors,
     lines: MutableList<JsonLine>,
+    trailingComma: Boolean,
 ) {
     when (node) {
-        is JsonNode.ObjectNode -> {
-            val id = nodeId.ifEmpty { "root" }
-            val isCollapsed = id in collapsed
-            if (isCollapsed) {
-                lines.add(JsonLine(depth, buildAnnotatedString {
-                    colored("{ ", c.brace); colored("${node.entries.size} items", c.null_); colored(" }", c.brace)
-                }, path, id, isCollapsible = true, childCount = node.entries.size))
-            } else {
-                lines.add(JsonLine(depth, buildAnnotatedString { colored("{", c.brace) }, path, id, isCollapsible = true, childCount = node.entries.size))
-                node.entries.forEachIndexed { i, (key, value) ->
-                    val childPath = "$path.$key"
-                    val childId = "$id.$key"
-                    val comma = i < node.entries.size - 1
-                    flattenEntry(key, value, depth + 1, childPath, childId, collapsed, c, lines, comma)
-                }
-                lines.add(JsonLine(depth, buildAnnotatedString { colored("}", c.brace) }, path, "$id.close", isCollapsible = false, childCount = null, isClosingBrace = true))
-            }
-        }
-        is JsonNode.ArrayNode -> {
-            val id = nodeId.ifEmpty { "root" }
-            val isCollapsed = id in collapsed
-            if (isCollapsed) {
-                lines.add(JsonLine(depth, buildAnnotatedString {
-                    colored("[ ", c.brace); colored("${node.elements.size} items", c.null_); colored(" ]", c.brace)
-                }, path, id, isCollapsible = true, childCount = node.elements.size))
-            } else {
-                lines.add(JsonLine(depth, buildAnnotatedString { colored("[", c.brace) }, path, id, isCollapsible = true, childCount = node.elements.size))
-                node.elements.forEachIndexed { i, element ->
-                    val childPath = "$path[$i]"
-                    val childId = "$id[$i]"
-                    val comma = i < node.elements.size - 1
-                    when (element) {
-                        is JsonNode.ObjectNode, is JsonNode.ArrayNode -> {
-                            flattenNode(element, depth + 1, childPath, childId, collapsed, c, lines)
-                            if (comma && lines.isNotEmpty()) appendComma(lines, c)
-                        }
-                        else -> {
-                            lines.add(JsonLine(depth + 1, buildAnnotatedString {
-                                appendValue(element, c)
-                                if (comma) colored(",", c.brace)
-                            }, childPath, childId, isCollapsible = false, childCount = null))
-                        }
-                    }
-                }
-                lines.add(JsonLine(depth, buildAnnotatedString { colored("]", c.brace) }, path, "$id.close", isCollapsible = false, childCount = null, isClosingBrace = true))
-            }
-        }
+        is JsonNode.ObjectNode -> emitContainer(key, node.entries.map { it.first to it.second }, isObject = true, depth, path, id, collapsed, c, lines, trailingComma)
+        is JsonNode.ArrayNode -> emitContainer(key, node.elements.mapIndexed { i, e -> i.toString() to e }, isObject = false, depth, path, id, collapsed, c, lines, trailingComma)
         else -> {
-            lines.add(JsonLine(depth, buildAnnotatedString { appendValue(node, c) }, path, nodeId, isCollapsible = false, childCount = null))
+            lines.add(
+                JsonLine(
+                    depth = depth,
+                    text = buildAnnotatedString {
+                        if (key != null) { colored("\"$key\"", c.key); colored(": ", c.brace) }
+                        appendValue(node, c)
+                        if (trailingComma) colored(",", c.brace)
+                    },
+                    path = path,
+                    nodeId = id,
+                    isCollapsible = false,
+                    childCount = null,
+                ),
+            )
         }
     }
 }
 
-private fun flattenEntry(
-    key: String, value: JsonNode, depth: Int, path: String, id: String,
-    collapsed: Set<String>, c: SyntaxColors, lines: MutableList<JsonLine>, comma: Boolean,
+private fun emitContainer(
+    key: String?,
+    children: List<Pair<String, JsonNode>>,
+    isObject: Boolean,
+    depth: Int,
+    path: String,
+    id: String,
+    collapsed: Set<String>,
+    c: SyntaxColors,
+    lines: MutableList<JsonLine>,
+    trailingComma: Boolean,
 ) {
-    when (value) {
-        is JsonNode.ObjectNode, is JsonNode.ArrayNode -> {
-            lines.add(JsonLine(depth, buildAnnotatedString {
-                colored("\"$key\"", c.key); colored(": ", c.brace)
-            }, path, "$id.label", isCollapsible = false, childCount = null))
-            flattenNode(value, depth, path, id, collapsed, c, lines)
-            if (comma && lines.isNotEmpty()) appendComma(lines, c)
-        }
-        else -> {
-            lines.add(JsonLine(depth, buildAnnotatedString {
-                colored("\"$key\"", c.key); colored(": ", c.brace)
-                appendValue(value, c)
-                if (comma) colored(",", c.brace)
-            }, path, id, isCollapsible = false, childCount = null))
+    val open = if (isObject) "{" else "["
+    val close = if (isObject) "}" else "]"
+    val count = children.size
+    val isCollapsed = id in collapsed
+
+    if (isCollapsed) {
+        // Single collapsed line: `▾/▸ "key": { … N more items }`
+        lines.add(
+            JsonLine(
+                depth = depth,
+                text = buildAnnotatedString {
+                    if (key != null) { colored("\"$key\"", c.key); colored(": ", c.brace) }
+                    colored("$open ", c.brace)
+                    coloredItalic("… $count more items", c.muted)
+                    colored(" $close", c.brace)
+                    if (trailingComma) colored(",", c.brace)
+                },
+                path = path,
+                nodeId = id,
+                isCollapsible = true,
+                childCount = count,
+            ),
+        )
+        return
+    }
+
+    // Opener line: `"key": {`
+    lines.add(
+        JsonLine(
+            depth = depth,
+            text = buildAnnotatedString {
+                if (key != null) { colored("\"$key\"", c.key); colored(": ", c.brace) }
+                colored(open, c.brace)
+            },
+            path = path,
+            nodeId = id,
+            isCollapsible = true,
+            childCount = count,
+        ),
+    )
+
+    children.forEachIndexed { i, (childKey, childValue) ->
+        val comma = i < count - 1
+        if (isObject) {
+            emitValue(childKey, childValue, depth + 1, "$path.$childKey", "$id.$childKey", collapsed, c, lines, comma)
+        } else {
+            emitValue(null, childValue, depth + 1, "$path[$i]", "$id[$i]", collapsed, c, lines, comma)
         }
     }
-}
 
-private fun appendComma(lines: MutableList<JsonLine>, c: SyntaxColors) {
-    val last = lines.last()
-    lines[lines.size - 1] = last.copy(text = buildAnnotatedString {
-        append(last.text); colored(",", c.brace)
-    })
+    // Closing line: `}` (+ trailing comma of the parent container)
+    lines.add(
+        JsonLine(
+            depth = depth,
+            text = buildAnnotatedString {
+                colored(close, c.brace)
+                if (trailingComma) colored(",", c.brace)
+            },
+            path = path,
+            nodeId = "$id.close",
+            isCollapsible = false,
+            childCount = null,
+            isClosingBrace = true,
+        ),
+    )
 }
 
 private fun AnnotatedString.Builder.colored(text: String, color: Color) {
     pushStyle(SpanStyle(color = color))
+    append(text)
+    pop()
+}
+
+private fun AnnotatedString.Builder.coloredItalic(text: String, color: Color) {
+    pushStyle(SpanStyle(color = color, fontStyle = FontStyle.Italic))
     append(text)
     pop()
 }

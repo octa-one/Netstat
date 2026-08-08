@@ -41,6 +41,7 @@ android {
 
 dependencies {
     implementation(project(":netstat"))
+    implementation(project(":netstat-okhttp"))
     implementation(libs.okhttp)
 
     implementation(libs.androidx.core.ktx)

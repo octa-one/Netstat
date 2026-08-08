@@ -1,3 +1,3 @@
-package aam.netstat.internal.interceptor
+package aam.netstat.okhttp.internal
 
 internal data class NetstatTransactionId(val id: Long)

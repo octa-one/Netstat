@@ -4,6 +4,12 @@ internal data class FilterState(
     val protocol: String? = null,
     val method: String? = null,
     val statusCodeRange: IntRange? = null,
+    /**
+     * Multi-select status buckets from the filters sheet (1g). Values: "2xx", "3xx",
+     * "4xx", "5xx", "failed". OR-combined in the query. Independent of the single
+     * [statusCodeRange] used by the chip-bar quick pill.
+     */
+    val statusBuckets: Set<String> = emptySet(),
     val minDuration: Long? = null,
     val maxDuration: Long? = null,
     val minSize: Long? = null,

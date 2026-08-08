@@ -11,11 +11,12 @@ import androidx.room.RoomDatabase
         HttpRequestEntity::class,
         HttpResponseEntity::class,
         TransactionTagEntity::class,
+        TransactionTimingEntity::class,
         TransactionSearchContent::class,
         TransactionSearchFts::class,
         WebSocketFrameEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 internal abstract class NetstatDatabase : RoomDatabase() {

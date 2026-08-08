@@ -2,7 +2,9 @@ package aam.netstat.internal.ui.detail.cookies
 
 import aam.netstat.internal.NetstatDelegateImpl
 import aam.netstat.internal.data.db.TransactionDetail
-import aam.netstat.internal.ui.theme.CodeFontFamily
+import aam.netstat.internal.ui.theme.NetstatColors
+import aam.netstat.internal.ui.theme.NetstatTheme
+import aam.netstat.internal.ui.theme.NetstatType
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,9 +36,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -50,7 +54,7 @@ internal fun CookieViewerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Cookies") },
+                title = { Text("Cookies", style = NetstatType.ScreenTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -86,8 +90,7 @@ internal fun CookieViewerScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Sent Cookies (${sentCookies.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        style = NetstatType.CardTitle.copy(fontWeight = FontWeight.Bold),
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -95,16 +98,12 @@ internal fun CookieViewerScreen(
                     Row(modifier = Modifier.padding(vertical = 4.dp)) {
                         Text(
                             "$name = ",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = CodeFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            style = NetstatType.Value.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = NetstatColors.Accent,
+                            ),
                         )
-                        Text(
-                            value,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = CodeFontFamily,
-                        )
+                        Text(value, style = NetstatType.Value)
                     }
                 }
             }
@@ -116,8 +115,7 @@ internal fun CookieViewerScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Received Cookies (${receivedCookies.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        style = NetstatType.CardTitle.copy(fontWeight = FontWeight.Bold),
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -132,8 +130,7 @@ internal fun CookieViewerScreen(
                     Spacer(Modifier.height(32.dp))
                     Text(
                         "No cookies found in this transaction.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = NetstatType.Body.copy(color = NetstatColors.TextMuted),
                     )
                 }
             }
@@ -152,9 +149,7 @@ private fun CookieCard(cookie: ParsedCookie) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 "${cookie.name} = ${cookie.value}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = CodeFontFamily,
-                fontWeight = FontWeight.Bold,
+                style = NetstatType.Value.copy(fontWeight = FontWeight.Bold),
             )
             Spacer(Modifier.height(6.dp))
             cookie.domain?.let { CookieAttr("Domain", it) }
@@ -178,7 +173,34 @@ private fun CookieCard(cookie: ParsedCookie) {
 @Composable
 private fun CookieAttr(key: String, value: String) {
     Row(modifier = Modifier.padding(vertical = 1.dp)) {
-        Text("$key: ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.labelSmall, fontFamily = CodeFontFamily)
+        Text("$key: ", style = NetstatType.Caption.copy(fontWeight = FontWeight.Bold, color = NetstatColors.TextMuted))
+        Text(value, style = NetstatType.Value.copy(fontSize = 11.sp))
     }
+}
+
+// --- Previews ---
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun CookieCardPreview() {
+    NetstatTheme {
+        CookieCard(
+            ParsedCookie(
+                name = "session_id",
+                value = "abc123def456",
+                domain = "api.example.com",
+                path = "/",
+                expires = "2026-12-31T23:59:59Z",
+                secure = true,
+                httpOnly = true,
+                sameSite = "Lax",
+            )
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun CookieCardMinimalPreview() {
+    NetstatTheme { CookieCard(ParsedCookie(name = "theme", value = "dark")) }
 }

@@ -1,6 +1,7 @@
 package aam.netstat.internal.data.body
 
 import android.content.Context
+import androidx.annotation.RestrictTo
 import okio.Buffer
 import okio.BufferedSink
 import okio.ForwardingSink
@@ -13,7 +14,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class BodyStorage @Inject constructor(context: Context) {
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+class BodyStorage @Inject internal constructor(context: Context) {
 
     private val dir = File(context.filesDir, "netstat_bodies").apply { mkdirs() }
 
@@ -78,27 +80,27 @@ internal class BodyStorage @Inject constructor(context: Context) {
         return WriteResult(ref, size, preview)
     }
 
-    fun read(ref: String): File? {
+    internal fun read(ref: String): File? {
         val file = File(dir, ref)
         return if (file.exists()) file else null
     }
 
-    fun readBytes(ref: String): ByteArray? {
+    internal fun readBytes(ref: String): ByteArray? {
         val file = read(ref) ?: return null
         return file.source().buffer().use { it.readByteArray() }
     }
 
-    fun delete(ref: String) {
+    internal fun delete(ref: String) {
         File(dir, ref).delete()
     }
 
-    fun deleteAll() {
+    internal fun deleteAll() {
         dir.listFiles()?.forEach { it.delete() }
     }
 
-    fun generateRef(): String = "${UUID.randomUUID()}.body"
+    private fun generateRef(): String = "${UUID.randomUUID()}.body"
 
-    internal data class WriteResult(val ref: String, val size: Long, val preview: String?)
+    data class WriteResult(val ref: String, val size: Long, val preview: String?)
 
     companion object {
         const val BODY_PREVIEW_SIZE = 8192

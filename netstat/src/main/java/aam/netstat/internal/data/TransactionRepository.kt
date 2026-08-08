@@ -12,7 +12,9 @@ import aam.netstat.internal.data.db.TransactionEntity
 import aam.netstat.internal.data.db.TransactionSearchContent
 import aam.netstat.internal.data.db.TransactionSummary
 import aam.netstat.internal.data.db.TransactionTagEntity
+import aam.netstat.internal.data.db.TransactionTimingEntity
 import aam.netstat.internal.ui.list.FilterState
+import androidx.annotation.RestrictTo
 import androidx.paging.PagingSource
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.squareup.moshi.JsonAdapter
@@ -25,12 +27,17 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-internal class TransactionRepository @Inject constructor(
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+class TransactionRepository @Inject internal constructor(
     private val db: NetstatDatabase,
     private val bodyStorage: BodyStorage,
     moshi: Moshi,
 ) {
     internal val dao get() = db.transactionDao()
+
+    /** Frame buffer factory for the WebSocket capture path, so [dao] itself stays internal. */
+    fun newWebSocketFrameBuffer(scope: kotlinx.coroutines.CoroutineScope): WebSocketFrameBuffer =
+        WebSocketFrameBuffer(dao, scope)
 
     private val headersAdapter: JsonAdapter<Map<String, List<String>>> = moshi.adapter(
         Types.newParameterizedType(
@@ -77,9 +84,11 @@ internal class TransactionRepository @Inject constructor(
         tags: List<String>,
         tlsVersion: String? = null,
         cipherSuite: String? = null,
+        httpProtocol: String? = null,
         errorType: String? = null,
         errorMessage: String? = null,
         certificateChain: String? = null,
+        timings: PhaseTimingResult? = null,
     ) {
         val requestHeaders = serializeHeaders(request.headers)
         val responseHeaders = serializeHeaders(response.headers)
@@ -106,9 +115,12 @@ internal class TransactionRepository @Inject constructor(
                 durationMs = response.durationMs,
                 tlsVersion = tlsVersion,
                 cipherSuite = cipherSuite,
+                httpProtocol = httpProtocol,
                 certificateChain = certificateChain,
             )
         )
+
+        saveTiming(transactionId, timings, errorType)
 
         if (tags.isNotEmpty()) {
             dao.insertTags(tags.map { TransactionTagEntity(transactionId, it) })
@@ -126,15 +138,37 @@ internal class TransactionRepository @Inject constructor(
         )
     }
 
+    /** Persists per-phase timing when the event listener captured any, or a failure phase. */
+    private suspend fun saveTiming(transactionId: Long, timings: PhaseTimingResult?, errorType: String?) {
+        if (timings == null) return
+        val failedPhase = if (errorType != null) timings.lastPhase else null
+        val hasData = timings.dnsMs != null || timings.tcpMs != null || timings.tlsMs != null ||
+            timings.ttfbMs != null || timings.transferMs != null || failedPhase != null
+        if (!hasData) return
+        dao.insertTiming(
+            TransactionTimingEntity(
+                transactionId = transactionId,
+                dnsMs = timings.dnsMs,
+                tcpMs = timings.tcpMs,
+                tlsMs = timings.tlsMs,
+                ttfbMs = timings.ttfbMs,
+                transferMs = timings.transferMs,
+                failedPhase = failedPhase,
+            )
+        )
+    }
+
     suspend fun saveHttpTransaction(
         request: NetstatRequest,
         response: NetstatResponse,
         tags: List<String>,
         tlsVersion: String? = null,
         cipherSuite: String? = null,
+        httpProtocol: String? = null,
         errorType: String? = null,
         errorMessage: String? = null,
         certificateChain: String? = null,
+        timings: PhaseTimingResult? = null,
     ): Long {
         val uri = URI(request.url)
         val status = when {
@@ -184,9 +218,12 @@ internal class TransactionRepository @Inject constructor(
                 durationMs = response.durationMs,
                 tlsVersion = tlsVersion,
                 cipherSuite = cipherSuite,
+                httpProtocol = httpProtocol,
                 certificateChain = certificateChain,
             )
         )
+
+        saveTiming(transactionId, timings, errorType)
 
         if (tags.isNotEmpty()) {
             dao.insertTags(tags.map { TransactionTagEntity(transactionId, it) })
@@ -206,11 +243,11 @@ internal class TransactionRepository @Inject constructor(
         return transactionId
     }
 
-    fun getTransactionsPaged(): PagingSource<Int, TransactionSummary> {
+    internal fun getTransactionsPaged(): PagingSource<Int, TransactionSummary> {
         return dao.getTransactionsPaged()
     }
 
-    fun getFilteredTransactionsPaged(filterState: FilterState): PagingSource<Int, TransactionSummary> {
+    internal fun getFilteredTransactionsPaged(filterState: FilterState): PagingSource<Int, TransactionSummary> {
         if (filterState.searchQuery != null) {
             val (sql, args) = buildSearchQuery(filterState.searchQuery)
             return dao.getFilteredTransactionsPaged(SimpleSQLiteQuery(sql, args.toTypedArray()))
@@ -222,29 +259,30 @@ internal class TransactionRepository @Inject constructor(
         return dao.getFilteredTransactionsPaged(SimpleSQLiteQuery(sql, args.toTypedArray()))
     }
 
-    fun getTransactionDetail(id: Long): Flow<TransactionDetail?> {
+    internal fun getTransactionDetail(id: Long): Flow<TransactionDetail?> {
         return combine(
             dao.getTransactionEntityById(id),
             dao.getHttpRequest(id),
             dao.getHttpResponse(id),
             dao.getTags(id),
-        ) { transaction, request, response, tags ->
+            dao.getTiming(id),
+        ) { transaction, request, response, tags, timing ->
             transaction?.let {
-                TransactionDetail(it, request, response, tags)
+                TransactionDetail(it, request, response, tags, timing)
             }
         }
     }
 
-    fun searchTransactions(query: String): PagingSource<Int, TransactionSummary> {
+    internal fun searchTransactions(query: String): PagingSource<Int, TransactionSummary> {
         return dao.searchTransactions(query)
     }
 
-    suspend fun clearAll() {
+    internal suspend fun clearAll() {
         dao.deleteAll()
         bodyStorage.deleteAll()
     }
 
-    suspend fun deleteOlderThan(period: RetentionPeriod) {
+    internal suspend fun deleteOlderThan(period: RetentionPeriod) {
         val cutoff = System.currentTimeMillis() - when (period) {
             RetentionPeriod.ONE_HOUR -> 3_600_000L
             RetentionPeriod.SIX_HOURS -> 21_600_000L
@@ -259,13 +297,17 @@ internal class TransactionRepository @Inject constructor(
 
     suspend fun getErrorCount(): Int = dao.getErrorCount()
 
-    fun getAllTags(): Flow<List<String>> = dao.getAllTags()
+    internal fun observeTransactionCount(): Flow<Int> = dao.observeTransactionCount()
 
-    suspend fun addTag(transactionId: Long, tag: String) {
+    internal fun observeErrorCount(): Flow<Int> = dao.observeErrorCount()
+
+    internal fun getAllTags(): Flow<List<String>> = dao.getAllTags()
+
+    internal suspend fun addTag(transactionId: Long, tag: String) {
         dao.insertTag(TransactionTagEntity(transactionId, tag))
     }
 
-    suspend fun removeTag(transactionId: Long, tag: String) {
+    internal suspend fun removeTag(transactionId: Long, tag: String) {
         dao.deleteTag(transactionId, tag)
     }
 
@@ -277,11 +319,11 @@ internal class TransactionRepository @Inject constructor(
         dao.updateTransactionError(transactionId, errorType, errorMessage)
     }
 
-    fun getBodyFile(ref: String) = bodyStorage.read(ref)
+    internal fun getBodyFile(ref: String) = bodyStorage.read(ref)
 
-    fun getBodyBytes(ref: String) = bodyStorage.readBytes(ref)
+    internal fun getBodyBytes(ref: String) = bodyStorage.readBytes(ref)
 
-    fun getWebSocketFrame(frameId: Long): Flow<aam.netstat.internal.data.db.WebSocketFrameEntity?> {
+    internal fun getWebSocketFrame(frameId: Long): Flow<aam.netstat.internal.data.db.WebSocketFrameEntity?> {
         return dao.getWebSocketFrame(frameId)
     }
 
@@ -289,9 +331,9 @@ internal class TransactionRepository @Inject constructor(
 
     suspend fun saveWebSocketTransaction(
         url: String,
-        requestHeaders: okhttp3.Headers,
+        requestHeaders: Map<String, List<String>>,
         responseCode: Int,
-        responseHeaders: okhttp3.Headers,
+        responseHeaders: Map<String, List<String>>,
         tags: List<String>,
     ): Long {
         val uri = URI(url)
@@ -310,7 +352,7 @@ internal class TransactionRepository @Inject constructor(
                 host = uri.host ?: "",
                 path = uri.path ?: "",
                 scheme = if (url.startsWith("wss")) "wss" else "ws",
-                headers = serializeOkHttpHeaders(requestHeaders),
+                headers = serializeHeaders(requestHeaders),
                 bodyRef = null,
                 bodyPreview = null,
                 contentType = null,
@@ -321,7 +363,7 @@ internal class TransactionRepository @Inject constructor(
             HttpResponseEntity(
                 transactionId = transactionId,
                 statusCode = responseCode,
-                headers = serializeOkHttpHeaders(responseHeaders),
+                headers = serializeHeaders(responseHeaders),
                 bodyRef = null,
                 bodyPreview = null,
                 contentType = null,
@@ -337,17 +379,17 @@ internal class TransactionRepository @Inject constructor(
         return transactionId
     }
 
-    fun getWebSocketFrames(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketFrameEntity>> {
+    internal fun getWebSocketFrames(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketFrameEntity>> {
         return dao.getWebSocketFrames(transactionId)
     }
 
-    fun getWebSocketStats(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketDirectionStats>> {
+    internal fun getWebSocketStats(transactionId: Long): Flow<List<aam.netstat.internal.data.db.WebSocketDirectionStats>> {
         return dao.getWebSocketStats(transactionId)
     }
 
     // Batch queries for export
 
-    suspend fun getTransactionDetails(ids: List<Long>): List<TransactionDetail> {
+    internal suspend fun getTransactionDetails(ids: List<Long>): List<TransactionDetail> {
         if (ids.isEmpty()) return emptyList()
         val transactions = dao.getTransactionsById(ids)
         val requests = dao.getHttpRequestsByTransactionIds(ids).associateBy { it.transactionId }
@@ -363,7 +405,7 @@ internal class TransactionRepository @Inject constructor(
         }
     }
 
-    suspend fun getFilteredTransactionIds(filterState: FilterState): List<Long> {
+    internal suspend fun getFilteredTransactionIds(filterState: FilterState): List<Long> {
         if (filterState.searchQuery != null) {
             // For search, use a simpler approach
             return emptyList() // FTS batch not needed for MVP
@@ -377,8 +419,19 @@ internal class TransactionRepository @Inject constructor(
         ).map { it.id }
     }
 
-    suspend fun getAllTransactionIds(): List<Long> {
+    internal suspend fun getAllTransactionIds(): List<Long> {
         return dao.getAllTransactionIds()
+    }
+
+    /** Count of transactions matching the current filter/search — drives the "Show N results"
+     *  CTA (1g) and the search result count (1h). */
+    internal suspend fun countMatching(filterState: FilterState): Int {
+        filterState.searchQuery?.let { query ->
+            val (sql, args) = buildSearchQuery(query)
+            return dao.rawCount(SimpleSQLiteQuery("SELECT COUNT(*) FROM ($sql)", args.toTypedArray()))
+        }
+        if (filterState.isDefault()) return dao.getTransactionCount()
+        return getFilteredTransactionIds(filterState).size
     }
 
     private fun buildSearchQuery(query: String): Pair<String, List<Any>> {
@@ -406,6 +459,26 @@ internal class TransactionRepository @Inject constructor(
         return sql to args
     }
 
+    /**
+     * OR-combined SQL fragment for the multi-select status buckets (filters sheet 1g).
+     * Uses only literals (no bind args). Returns null when no buckets are selected.
+     */
+    private fun statusBucketCondition(filter: FilterState): String? {
+        if (filter.statusBuckets.isEmpty()) return null
+        val ors = filter.statusBuckets.mapNotNull { bucket ->
+            when (bucket) {
+                "2xx" -> "resp.statusCode BETWEEN 200 AND 299"
+                "3xx" -> "resp.statusCode BETWEEN 300 AND 399"
+                "4xx" -> "resp.statusCode BETWEEN 400 AND 499"
+                "5xx" -> "resp.statusCode BETWEEN 500 AND 599"
+                "failed" -> "t.status = 'failed'"
+                else -> null
+            }
+        }
+        if (ors.isEmpty()) return null
+        return "(" + ors.joinToString(" OR ") + ")"
+    }
+
     private fun buildFilterIdQuery(filter: FilterState): Pair<String, List<Any>> {
         val args = mutableListOf<Any>()
         val conditions = mutableListOf<String>()
@@ -420,6 +493,7 @@ internal class TransactionRepository @Inject constructor(
             conditions.add("resp.statusCode >= ? AND resp.statusCode <= ?")
             args.add(range.first); args.add(range.last)
         }
+        statusBucketCondition(filter)?.let { conditions.add(it) }
         filter.host?.let { conditions.add("req.host LIKE ?"); args.add("%$it%") }
         filter.pathContains?.let { conditions.add("req.path LIKE ?"); args.add("%$it%") }
         filter.hasError?.let {
@@ -437,14 +511,6 @@ internal class TransactionRepository @Inject constructor(
         }
         sb.append(" ORDER BY t.timestamp DESC")
         return sb.toString() to args
-    }
-
-    private fun serializeOkHttpHeaders(headers: okhttp3.Headers): String {
-        val map = mutableMapOf<String, List<String>>()
-        for (name in headers.names()) {
-            map[name] = headers.values(name)
-        }
-        return serializeHeaders(map)
     }
 
     private fun serializeHeaders(headers: Map<String, List<String>>): String {
@@ -484,6 +550,7 @@ internal class TransactionRepository @Inject constructor(
             args.add(range.first)
             args.add(range.last)
         }
+        statusBucketCondition(filter)?.let { conditions.add(it) }
         filter.host?.let {
             conditions.add("req.host LIKE ?")
             args.add("%$it%")

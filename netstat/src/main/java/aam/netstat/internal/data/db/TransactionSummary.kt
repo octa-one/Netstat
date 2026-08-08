@@ -21,5 +21,6 @@ internal data class TransactionSummary(
 ) {
     fun tagList(): List<String> = tags?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
     val isFrame: Boolean get() = type == "ws_frame"
+    val isWebSocket: Boolean get() = type == "websocket"
     val parentTransactionId: Long get() = if (isFrame) id else id
 }

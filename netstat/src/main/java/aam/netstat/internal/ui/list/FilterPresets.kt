@@ -10,6 +10,7 @@ internal data class FilterStateJson(
     val method: String? = null,
     val statusFirst: Int? = null,
     val statusLast: Int? = null,
+    val statusBuckets: List<String>? = null,
     val minDuration: Long? = null,
     val maxDuration: Long? = null,
     val minSize: Long? = null,
@@ -31,6 +32,7 @@ private fun FilterState.toJson(): String {
         method = method,
         statusFirst = statusCodeRange?.first,
         statusLast = statusCodeRange?.last,
+        statusBuckets = statusBuckets.takeIf { it.isNotEmpty() }?.toList(),
         minDuration = minDuration,
         maxDuration = maxDuration,
         minSize = minSize,
@@ -51,6 +53,7 @@ private fun filterFromJson(str: String): FilterState {
         method = json.method,
         statusCodeRange = if (json.statusFirst != null && json.statusLast != null)
             json.statusFirst..json.statusLast else null,
+        statusBuckets = json.statusBuckets?.toSet() ?: emptySet(),
         minDuration = json.minDuration,
         maxDuration = json.maxDuration,
         minSize = json.minSize,

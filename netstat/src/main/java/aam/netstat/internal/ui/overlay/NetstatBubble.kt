@@ -2,6 +2,7 @@ package aam.netstat.internal.ui.overlay
 
 import aam.netstat.api.Netstat
 import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.StatusRed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -91,9 +92,10 @@ internal fun BoxScope.NetstatBubble(
     ) {
         Text(
             text = if (requestCount > 99) "99+" else requestCount.toString(),
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            style = NetstatType.CardTitle.copy(
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimary,
+            ),
         )
     }
 
@@ -109,12 +111,14 @@ internal fun BoxScope.NetstatBubble(
             ) {
                 Text(
                     text = "$requestCount requests" + if (errorCount > 0) ", $errorCount errors" else "",
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                    fontSize = 12.sp,
+                    style = NetstatType.BannerSubtitle.copy(
+                        lineHeight = 16.sp,
+                        letterSpacing = 0.4.sp,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                    ),
                     modifier = Modifier.align(Alignment.Center).then(
                         Modifier.background(MaterialTheme.colorScheme.inverseSurface, shape = MaterialTheme.shapes.small)
                     ).let { it },
-                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
