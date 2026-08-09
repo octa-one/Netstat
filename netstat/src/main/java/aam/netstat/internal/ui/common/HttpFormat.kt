@@ -6,6 +6,33 @@ package aam.netstat.internal.ui.common
  * HTTP reason phrase for a status code, which is defined by the spec, not the server).
  */
 
+/** "142ms" / "1.2s" / "2m 5s" — durations across list and detail screens. */
+internal fun formatDuration(ms: Long): String = when {
+    ms < 1000 -> "${ms}ms"
+    ms < 60_000 -> "%.1fs".format(ms / 1000.0)
+    else -> "%dm %02ds".format(ms / 60_000, (ms % 60_000) / 1000)
+}
+
+/**
+ * Coarse elapsed time for something still running — "34s", "12m", "2h" (design 3j's "34s open").
+ * A live row repaints every second, so it drops the sub-unit that would flicker with it.
+ */
+internal fun formatElapsed(ms: Long): String {
+    val seconds = ms / 1000
+    return when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m"
+        else -> "${seconds / 3600}h"
+    }
+}
+
+/** "512 B" / "1.2 KB" / "3.4 MB" — sizes across list and detail screens. */
+internal fun formatSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
 /** Standard reason phrase for an HTTP status code, e.g. 200 → "OK". Empty for unknown codes. */
 internal fun httpReasonPhrase(code: Int): String = when (code) {
     200 -> "OK"
@@ -61,4 +88,24 @@ internal fun formatTlsVersion(version: String?): String = when {
 internal fun formatAlpn(protocol: String?): String = when (protocol?.lowercase()) {
     null, "" -> "—"
     else -> protocol.lowercase()
+}
+
+/** Wall-clock stamp the connection screens print ("opened 09:37:49"). */
+internal val WS_CLOCK: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault())
+
+internal fun wsClock(epochMs: Long): String = WS_CLOCK.format(java.time.Instant.ofEpochMilli(epochMs))
+
+/** "3m 12s" / "45s" — the connection-age form the design uses ("opened 09:37:49 · 3m 12s"). */
+internal fun formatConnDuration(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return if (m > 0) "${m}m ${s}s" else "${s}s"
+}
+
+/** Coarse span for a histogram's axis label — "3m", "45s" (design 2r: "3m ago → now"). */
+internal fun formatSpanLabel(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    return if (totalSec >= 60) "${(totalSec + 30) / 60}m" else "${totalSec}s"
 }

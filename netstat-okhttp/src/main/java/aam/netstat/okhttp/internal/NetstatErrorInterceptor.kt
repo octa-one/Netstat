@@ -49,9 +49,9 @@ internal class NetstatErrorInterceptor(
         val netstatRequest = captureRequest(request)
 
         // Save in-progress transaction before the network call
-        val transactionId = try {
+        val transactionId = runCatching {
             runBlocking { repository.saveInProgressTransaction(netstatRequest) }
-        } catch (_: Exception) {
+        }.getOrElse {
             // If DB write fails, fall back to original behavior (no in-progress tracking)
             return proceedWithoutTracking(chain, request, callerTags)
         }
@@ -109,7 +109,8 @@ internal class NetstatErrorInterceptor(
         val tags = callerTags + networkInterceptor.evaluateTagRules(netstatRequest, null)
 
         scope.launch {
-            try {
+            // Don't crash the app for logging failures.
+            runCatching {
                 val emptyResponse = NetstatResponse(
                     code = 0,
                     headers = emptyMap(),
@@ -122,8 +123,6 @@ internal class NetstatErrorInterceptor(
                     timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
-            } catch (_: Exception) {
-                // Don't crash the app for logging failures
             }
         }
     }
@@ -154,14 +153,13 @@ internal class NetstatErrorInterceptor(
             networkInterceptor.evaluateTagRules(netstatRequest, netstatResponse)
 
         scope.launch {
-            try {
+            // Don't crash the app for logging failures.
+            runCatching {
                 repository.completeHttpTransaction(
                     transactionId, netstatRequest, netstatResponse, tags.distinct(),
                     timings = timings,
                 )
                 notify(repository.getTransactionCount(), repository.getErrorCount())
-            } catch (_: Exception) {
-                // Don't crash the app for logging failures
             }
         }
 

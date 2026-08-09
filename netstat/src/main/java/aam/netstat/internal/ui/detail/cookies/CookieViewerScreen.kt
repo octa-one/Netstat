@@ -1,206 +1,240 @@
 package aam.netstat.internal.ui.detail.cookies
 
-import aam.netstat.internal.NetstatDelegateImpl
-import aam.netstat.internal.data.db.TransactionDetail
+import aam.netstat.internal.di.transactionDetailFactory
+import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.CardSectionHeader
+import aam.netstat.internal.ui.common.CopyIconButton
+import aam.netstat.internal.ui.common.KeyBadge
+import aam.netstat.internal.ui.common.KeyValueRow
+import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatDetailScaffold
+import aam.netstat.internal.ui.common.NetstatEmptyHint
+import aam.netstat.internal.ui.common.NetstatMenuItem
+import aam.netstat.internal.ui.common.NetstatOverflowAction
+import aam.netstat.internal.ui.common.REDACTION_SENTINEL
+import aam.netstat.internal.ui.common.rememberCopyAction
+import aam.netstat.internal.ui.common.systemBottomInset
+import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
+import aam.netstat.internal.ui.theme.RolePalette
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/**
+ * Design 1u — the cookies of one transaction in two cards: what the request sent and what the
+ * response set. Values redacted by `redactHeaders` render as the dotted mask.
+ */
 @Composable
 internal fun CookieViewerScreen(
     transactionId: Long,
     onBack: () -> Unit,
+    viewModel: TransactionDetailViewModel = viewModel(
+        factory = transactionDetailFactory(transactionId),
+    ),
 ) {
-    val repository = NetstatDelegateImpl.component.repository()
-    val detail by repository.getTransactionDetail(transactionId).collectAsState(initial = null)
+    val detail by viewModel.detail.collectAsState(initial = null)
+    val sections by viewModel.sections.collectAsState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Cookies", style = NetstatType.ScreenTitle) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            )
+    CookieViewerContent(
+        requestLine = detail?.request?.let { "${it.method} ${it.path}" },
+        sent = sections.sentCookies,
+        received = sections.setCookies,
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun CookieViewerContent(
+    requestLine: String?,
+    sent: List<Pair<String, String>>,
+    received: List<ParsedCookie>,
+    onBack: () -> Unit,
+) {
+    val copy = rememberCopyAction()
+
+    val copySent = { copy(sent.joinToString("; ") { (n, v) -> "$n=$v" }, "Cookies copied") }
+    val copySet = { copy(received.joinToString("\n", transform = ::setCookieLine), "Cookies copied") }
+
+    NetstatDetailScaffold(
+        title = "Cookies",
+        subtitle = requestLine,
+        onBack = onBack,
+        actions = {
+            NetstatOverflowAction { dismiss ->
+                NetstatMenuItem(
+                    text = "Copy sent cookies",
+                    icon = Icons.Default.ContentCopy,
+                    enabled = sent.isNotEmpty(),
+                    onClick = { dismiss(); copySent() },
+                )
+                NetstatMenuItem(
+                    text = "Copy set cookies",
+                    enabled = received.isNotEmpty(),
+                    onClick = { dismiss(); copySet() },
+                )
+            }
         },
     ) { innerPadding ->
-        val currentDetail = detail
-        if (currentDetail == null) {
-            return@Scaffold
+        if (sent.isEmpty() && received.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                NetstatEmptyHint(
+                    icon = Icons.Default.Cookie,
+                    title = "No cookies",
+                    body = "Neither the request nor the response carried a Cookie or Set-Cookie header.",
+                )
+            }
+            return@NetstatDetailScaffold
         }
 
-        val sentCookies = remember(currentDetail) {
-            CookieParser.parseCookieHeader(currentDetail.request?.headers)
-        }
-        val receivedCookies = remember(currentDetail) {
-            CookieParser.parseSetCookieHeaders(currentDetail.response?.headers)
-        }
-
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (sentCookies.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Sent Cookies (${sentCookies.size})",
-                        style = NetstatType.CardTitle.copy(fontWeight = FontWeight.Bold),
+            if (sent.isNotEmpty()) {
+                NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                    CardSectionHeader(
+                        title = "Sent with the request",
+                        count = sent.size,
+                        trailing = { CopyIcon("Copy sent cookies", onClick = copySent) },
                     )
-                    Spacer(Modifier.height(8.dp))
-                }
-                items(sentCookies) { (name, value) ->
-                    Row(modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text(
-                            "$name = ",
-                            style = NetstatType.Value.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = NetstatColors.Accent,
-                            ),
-                        )
-                        Text(value, style = NetstatType.Value)
+                    sent.forEach { (name, value) ->
+                        CardRowDivider()
+                        KeyValueRow(name = name, value = value)
                     }
                 }
             }
 
-            if (receivedCookies.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Received Cookies (${receivedCookies.size})",
-                        style = NetstatType.CardTitle.copy(fontWeight = FontWeight.Bold),
+            if (received.isNotEmpty()) {
+                NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+                    CardSectionHeader(
+                        title = "Set by the response",
+                        count = received.size,
+                        trailing = { CopyIcon("Copy set cookies", onClick = copySet) },
                     )
-                    Spacer(Modifier.height(8.dp))
-                }
-                items(receivedCookies) { cookie ->
-                    CookieCard(cookie)
-                    Spacer(Modifier.height(8.dp))
+                    received.forEach { cookie ->
+                        CardRowDivider()
+                        KeyValueRow(name = cookie.name, value = cookie.value)
+                        val attributes = cookieAttributes(cookie)
+                        if (attributes.isNotEmpty()) {
+                            CardRowDivider()
+                            CookieAttributesRow(attributes)
+                        }
+                    }
                 }
             }
-
-            if (sentCookies.isEmpty() && receivedCookies.isEmpty()) {
-                item {
-                    Spacer(Modifier.height(32.dp))
-                    Text(
-                        "No cookies found in this transaction.",
-                        style = NetstatType.Body.copy(color = NetstatColors.TextMuted),
-                    )
-                }
-            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
 
+@Composable
+private fun CopyIcon(description: String, onClick: () -> Unit) {
+    CopyIconButton(contentDescription = description, onClick = onClick)
+}
+
+/** A `Set-Cookie`'s attributes: the design's own row under the value, label over wrapped chips. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CookieCard(cookie: ParsedCookie) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        modifier = Modifier.fillMaxWidth(),
+private fun CookieAttributesRow(attributes: List<CookieAttribute>) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                "${cookie.name} = ${cookie.value}",
-                style = NetstatType.Value.copy(fontWeight = FontWeight.Bold),
-            )
-            Spacer(Modifier.height(6.dp))
-            cookie.domain?.let { CookieAttr("Domain", it) }
-            cookie.path?.let { CookieAttr("Path", it) }
-            cookie.expires?.let { CookieAttr("Expires", it) }
-            cookie.maxAge?.let { CookieAttr("Max-Age", "${it}s") }
-            cookie.sameSite?.let { CookieAttr("SameSite", it) }
-
-            FlowRow {
-                if (cookie.secure) {
-                    AssistChip(onClick = {}, label = { Text("Secure", style = MaterialTheme.typography.labelSmall) }, modifier = Modifier.padding(end = 4.dp))
-                }
-                if (cookie.httpOnly) {
-                    AssistChip(onClick = {}, label = { Text("HttpOnly", style = MaterialTheme.typography.labelSmall) }, modifier = Modifier.padding(end = 4.dp))
-                }
-            }
+        Text("attributes", style = NetstatType.Meta.copy(color = NetstatColors.TextTertiary))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            attributes.forEach { KeyBadge(it.label, tone = if (it.emphasised) RolePalette.Warn else RolePalette.Muted, mono = true) }
         }
     }
 }
 
-@Composable
-private fun CookieAttr(key: String, value: String) {
-    Row(modifier = Modifier.padding(vertical = 1.dp)) {
-        Text("$key: ", style = NetstatType.Caption.copy(fontWeight = FontWeight.Bold, color = NetstatColors.TextMuted))
-        Text(value, style = NetstatType.Value.copy(fontSize = 11.sp))
-    }
+private class CookieAttribute(val label: String, val emphasised: Boolean)
+
+/** Attribute chips in the design's order; the security flags are the amber ones. */
+private fun cookieAttributes(cookie: ParsedCookie): List<CookieAttribute> = buildList {
+    cookie.domain?.let { add(CookieAttribute("Domain=$it", false)) }
+    cookie.path?.let { add(CookieAttribute("Path=$it", false)) }
+    cookie.expires?.let { add(CookieAttribute("Expires=$it", false)) }
+    cookie.maxAge?.let { add(CookieAttribute("Max-Age=$it", false)) }
+    if (cookie.httpOnly) add(CookieAttribute("HttpOnly", true))
+    if (cookie.secure) add(CookieAttribute("Secure", true))
+    cookie.sameSite?.let { add(CookieAttribute("SameSite=$it", false)) }
 }
+
+/** Rebuilds a `Set-Cookie` line from the parsed parts, for the copy action. */
+private fun setCookieLine(cookie: ParsedCookie): String =
+    (listOf("${cookie.name}=${cookie.value}") + cookieAttributes(cookie).map { it.label })
+        .joinToString("; ")
 
 // --- Previews ---
 
-@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+private object CookiePreview {
+    val sent = listOf("sid" to REDACTION_SENTINEL, "locale" to "en-GB")
+    val received = listOf(
+        ParsedCookie(
+            name = "sid",
+            value = "s%3AiJ2f0k9",
+            domain = ".example.com",
+            path = "/",
+            expires = "Sat, 15 Aug 2026 09:41 GMT",
+            secure = true,
+            httpOnly = true,
+            sameSite = "Lax",
+        ),
+    )
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE, heightDp = 812)
 @Composable
-private fun CookieCardPreview() {
+private fun CookieViewerPreview() {
     NetstatTheme {
-        CookieCard(
-            ParsedCookie(
-                name = "session_id",
-                value = "abc123def456",
-                domain = "api.example.com",
-                path = "/",
-                expires = "2026-12-31T23:59:59Z",
-                secure = true,
-                httpOnly = true,
-                sameSite = "Lax",
-            )
+        CookieViewerContent(
+            requestLine = "GET /api/v2/feed",
+            sent = CookiePreview.sent,
+            received = CookiePreview.received,
+            onBack = {},
         )
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE, heightDp = 500)
 @Composable
-private fun CookieCardMinimalPreview() {
-    NetstatTheme { CookieCard(ParsedCookie(name = "theme", value = "dark")) }
+private fun CookieViewerEmptyPreview() {
+    NetstatTheme {
+        CookieViewerContent(requestLine = "GET /api/v2/feed", sent = emptyList(), received = emptyList(), onBack = {})
+    }
 }

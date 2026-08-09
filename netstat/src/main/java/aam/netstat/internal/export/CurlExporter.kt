@@ -1,5 +1,6 @@
 package aam.netstat.internal.export
 
+import aam.netstat.internal.data.db.EntryType
 import aam.netstat.internal.data.db.TransactionDetail
 
 internal object CurlExporter {
@@ -8,7 +9,7 @@ internal object CurlExporter {
         transactions: List<TransactionDetail>,
         bodyResolver: (String) -> ByteArray?,
     ): String {
-        return transactions.filter { it.transaction.type == "http" }
+        return transactions.filter { it.transaction.type == EntryType.HTTP }
             .mapNotNull { exportSingle(it, bodyResolver) }
             .joinToString("\n\n")
     }

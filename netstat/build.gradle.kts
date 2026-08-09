@@ -22,6 +22,12 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        // The JVM tests exercise rules that log when they refuse something (a preset the parser
+        // could not read, a built-in a saved name shadows). Without this, android.util.Log throws
+        // "not mocked" and the refusal path — the one worth testing — is the one that cannot run.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {

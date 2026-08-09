@@ -1,14 +1,12 @@
 package aam.netstat.internal.ui.detail
 
-import aam.netstat.api.RenderParams
+import aam.netstat.internal.ui.detail.WrapIndex.Companion.build
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatType
-import aam.netstat.internal.util.textsearch.FileTextSearcher
 import androidx.collection.IntList
 import androidx.collection.LongList
 import androidx.collection.MutableIntList
 import androidx.collection.MutableLongList
-import androidx.collection.emptyIntList
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
@@ -18,56 +16,44 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.takeWhile
-import kotlinx.coroutines.withContext
 import okio.buffer
 import okio.source
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.ceil
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
-
-private const val SEARCH_DEBOUNCE_MS = 120L
-
-/** Cap resolved matches — navigating past a few thousand hits is impractical anyway. */
-private const val MATCH_CAP = 5_000
 
 /** Cap a wrapped row's decode; wrap rows are already ~viewport width so this rarely bites. */
 private const val MAX_LINE_CHARS = 5_000
@@ -81,8 +67,6 @@ private const val FALLBACK_FIT_COLS = 80
 /** Extra columns rendered beyond the viewport so partial left/right glyphs scroll in smoothly. */
 private const val SLICE_OVERSCAN_COLS = 2
 
-private val GutterWidth = 34.dp
-private val GutterGap = 12.dp
 
 /**
  * Byte-offset index of *display rows*. A row is a logical line (split on `\n`) further soft-wrapped
@@ -109,6 +93,10 @@ internal class WrapIndex private constructor(
     val hasWideGlyph: Boolean,
 ) {
     val rowCount: Int get() = rowStart.size
+
+    /** Logical lines in the file — the "N of M lines" footer of design 2f. */
+    val lineCount: Int get() = if (rowLine.isEmpty()) 0 else rowLine[rowLine.size - 1]
+
     fun start(i: Int): Long = rowStart[i]
     fun end(i: Int): Long = if (i + 1 < rowStart.size) rowStart[i + 1] else fileSize
     fun lineNumber(i: Int): Int = rowLine[i]
@@ -185,53 +173,84 @@ internal class WrapIndex private constructor(
 }
 
 /**
- * Collected search state: byte offsets grouped by display row, held as two parallel ascending
- * lists (row keys + per-row offsets). The search emits offsets in file order and rowAt is
- * monotonic, so the lists are built sorted in one pass — no map, no sort. Row lookup during
- * render is a binary search on the row keys.
+ * The screen's [ByteMatches] projected onto the display rows of one [WrapIndex] — one entry **per
+ * occurrence** (the design's "3/17" counts hits, not rows). Three parallel ascending lists: the
+ * display row, the byte offset and the byte length of each match.
+ *
+ * This is the half of a search that a rotation legitimately invalidates: the offsets are a property
+ * of the file and live in the ViewModel, the rows are a property of the viewport and are re-derived
+ * here — a binary search per match, against a scan of the whole file.
  */
 private class MatchState(
-    private val matchRows: IntList,
-    private val offsetsByRow: List<LongList>,
+    private val rows: IntList,
+    private val offsets: LongList,
+    private val lengths: IntList,
 ) {
-    /** Number of matching rows (search navigation steps through rows). */
-    val rowCount: Int get() = matchRows.size
+    /** Total occurrences — the denominator of the match counter. */
+    val total: Int get() = offsets.size
 
-    /** The display row of the [matchIndex]-th matching row, or null when out of range. */
-    fun rowAt(matchIndex: Int): Int? =
-        if (matchIndex in 0 until matchRows.size) matchRows[matchIndex] else null
+    /** Display row of the [matchIndex]-th occurrence, or null when out of range. */
+    fun rowOf(matchIndex: Int): Int? = if (matchIndex in 0 until rows.size) rows[matchIndex] else null
 
-    /** Match offsets inside display row [row], or null if the row has no matches. */
-    fun offsetsFor(row: Int): LongList? {
+    /** Byte offset of the [matchIndex]-th occurrence, or null when out of range. */
+    fun offsetOf(matchIndex: Int): Long? = if (matchIndex in 0 until offsets.size) offsets[matchIndex] else null
+
+    fun offsetAt(i: Int): Long = offsets[i]
+    fun lengthAt(i: Int): Int = lengths[i]
+
+    /** Match indices inside display [row], or null if the row has none. */
+    fun indicesIn(row: Int): IntRange? {
         var lo = 0
-        var hi = matchRows.size - 1
+        var hi = rows.size - 1
+        var first = -1
         while (lo <= hi) {
             val mid = (lo + hi) ushr 1
-            val v = matchRows[mid]
-            when {
-                v < row -> lo = mid + 1
-                v > row -> hi = mid - 1
-                else -> return offsetsByRow[mid]
+            val v = rows[mid]
+            if (v < row) {
+                lo = mid + 1
+            } else if (v > row) {
+                hi = mid - 1
+            } else {
+                first = mid
+                hi = mid - 1
             }
         }
-        return null
+        if (first < 0) return null
+        var last = first
+        while (last + 1 < rows.size && rows[last + 1] == row) last++
+        return first..last
     }
 
     companion object {
-        val EMPTY = MatchState(emptyIntList(), emptyList())
+        val EMPTY = MatchState(MutableIntList(), MutableLongList(), MutableIntList())
+
+        /**
+         * Assigns each match its display row. Offsets arrive ascending and `rowAt` is monotonic, so
+         * the lists stay sorted for free — no map, no sort.
+         */
+        fun project(index: WrapIndex, matches: ByteMatches): MatchState {
+            if (matches.total == 0) return EMPTY
+            val rows = MutableIntList(matches.total)
+            for (i in 0 until matches.total) rows.add(index.rowAt(matches.offsets[i]))
+            return MatchState(rows, matches.offsets, matches.lengths)
+        }
     }
 }
 
+/**
+ * The file-backed body viewer. The two whole-file passes it needs — the display-row index and the
+ * byte-offset search — are asked of [state], which owns them from the ViewModel; this composable
+ * only projects their results onto the viewport it happens to have.
+ */
 @Composable
 internal fun VirtualizedBodyViewer(
     file: File,
-    params: RenderParams,
+    state: BodyViewState,
     modifier: Modifier = Modifier,
-    currentMatchIndex: Int = 0,
-    onMatchesChanged: (Int) -> Unit = {},
+    bottomInset: Dp = 0.dp,
+    showLineFooter: Boolean = false,
 ) {
-    val searcher = remember(file.absolutePath) { FileTextSearcher(file) }
-    DisposableEffect(searcher) { onDispose { searcher.close() } }
+    val currentMatchIndex = state.currentMatchIndex
 
     // #FBFBFE code surface with a 1px top divider and 10dp vertical padding (design 1e/1f).
     Column(modifier = modifier.fillMaxSize().background(NetstatColors.Screen)) {
@@ -244,12 +263,12 @@ internal fun VirtualizedBodyViewer(
             val charWidthPx = remember(measurer) {
                 (measurer.measure("0".repeat(50), NetstatType.Code).size.width / 50f).coerceAtLeast(1f)
             }
-            val gutterPx = with(density) { GutterWidth.roundToPx() + GutterGap.roundToPx() }
+            val gutterPx = with(density) { CodeGutterWidth.roundToPx() + CodeGutterGap.roundToPx() }
             val contentWidthPx = (constraints.maxWidth - gutterPx).coerceAtLeast(1).toFloat()
 
             // Wrap mode fits the viewport; regular mode never chops (rows == lines) and pans instead.
-            val wrapCols = remember(constraints.maxWidth, params.lineBreak, charWidthPx) {
-                if (!params.lineBreak) {
+            val wrapCols = remember(constraints.maxWidth, state.wrapLines, charWidthPx) {
+                if (!state.wrapLines) {
                     Int.MAX_VALUE
                 } else if (charWidthPx <= 1f) {
                     FALLBACK_FIT_COLS
@@ -258,54 +277,65 @@ internal fun VirtualizedBodyViewer(
                 }
             }
 
-            val wrapIndex by produceState<WrapIndex?>(null, file.absolutePath, wrapCols) {
-                value = null
-                value = withContext(Dispatchers.Default) { WrapIndex.build(file, wrapCols) }
-            }
-            val index = wrapIndex ?: return@BoxWithConstraints
+            // Both passes are idempotent per key, so re-entering these effects after a
+            // configuration change adopts the finished (or still-running) work instead of
+            // restarting it. In regular mode wrapCols does not depend on the viewport at all.
+            LaunchedEffect(file, wrapCols) { state.indexFile(file, wrapCols) }
+            LaunchedEffect(file, state.query, state.options) { state.searchFile(file) }
 
-            // Incremental search → byte offsets grouped by display row. produceState relaunches on a
-            // query change (cancels the prior scan); the leading delay debounces.
-            val query = params.searchQuery
-            val matchState by produceState(MatchState.EMPTY, index, query) {
-                value = if (query.isNullOrEmpty()) {
-                    MatchState.EMPTY
-                } else {
-                    withContext(Dispatchers.Default) {
-                        delay(SEARCH_DEBOUNCE_MS.milliseconds)
-                        val rows = MutableIntList()
-                        val offsets = ArrayList<MutableLongList>()
-                        var total = 0
-                        searcher.search(query, ignoreCase = true)
-                            .takeWhile { total < MATCH_CAP }
-                            .collect { offset ->
-                                // Offsets arrive ascending, so the row either extends the last
-                                // group or starts a new one — the lists stay sorted for free.
-                                val row = index.rowAt(offset)
-                                if (rows.isEmpty() || rows[rows.size - 1] != row) {
-                                    rows.add(row)
-                                    offsets.add(MutableLongList())
-                                }
-                                offsets[offsets.size - 1].add(offset)
-                                total++
-                            }
-                        MatchState(rows, offsets)
-                    }
+            val index = state.wrapIndex ?: return@BoxWithConstraints
+            val matchState = remember(index, state.fileMatches) {
+                MatchState.project(index, state.fileMatches)
+            }
+            LaunchedEffect(matchState) { state.reportMatches(matchState.total) }
+
+            val lazyListState = rememberLazyListState()
+            val contentPadding = PaddingValues(top = 10.dp, bottom = 10.dp + bottomInset)
+
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    state.wrapLines ->
+                        WrapBody(file, index, matchState, currentMatchIndex, lazyListState, contentPadding)
+                    // CJK/emoji fall back to a variable-advance font — fixed-advance slicing can't align.
+                    index.hasWideGlyph ->
+                        FullLineBody(file, index, matchState, currentMatchIndex, lazyListState, contentPadding)
+                    else ->
+                        SlicedBody(
+                            file, index, matchState, currentMatchIndex, lazyListState, contentPadding,
+                            charWidthPx, contentWidthPx,
+                        )
                 }
-            }
-            LaunchedEffect(matchState) { onMatchesChanged(matchState.rowCount) }
-
-            when {
-                params.lineBreak ->
-                    WrapBody(file, index, matchState, currentMatchIndex, query)
-                // CJK/emoji fall back to a variable-advance font — fixed-advance slicing can't align.
-                index.hasWideGlyph ->
-                    FullLineBody(file, index, matchState, currentMatchIndex, query)
-                else ->
-                    SlicedBody(file, index, matchState, currentMatchIndex, query, charWidthPx, contentWidthPx)
+                if (showLineFooter) {
+                    LineCountFooter(
+                        index = index,
+                        lazyListState = lazyListState,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(bottom = bottomInset),
+                    )
+                }
             }
         }
     }
+}
+
+/** 2f's faint footer: "6 of 412,880 lines · scroll to load more" under the last visible row. */
+@Composable
+private fun LineCountFooter(index: WrapIndex, lazyListState: LazyListState, modifier: Modifier = Modifier) {
+    val lastVisible by remember(index) {
+        derivedStateOf { lazyListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    }
+    val atEnd = lastVisible >= index.rowCount - 1
+    val shown = index.lineNumber(lastVisible.coerceIn(0, index.rowCount - 1))
+    Text(
+        text = buildString {
+            append("%,d of %,d lines".format(shown, index.lineCount))
+            if (!atEnd) append(" · scroll to load more")
+        },
+        style = NetstatType.Caption.copy(fontSize = 11.5.sp, fontStyle = FontStyle.Italic),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(NetstatColors.Screen)
+            .padding(start = CodeGutterWidth + CodeGutterGap, top = 6.dp, bottom = 8.dp, end = 14.dp),
+    )
 }
 
 // --- Wrap mode: sub-rows fit the viewport, one Text per row, selection enabled. ---
@@ -316,28 +346,28 @@ private fun WrapBody(
     index: WrapIndex,
     matchState: MatchState,
     currentMatchIndex: Int,
-    query: String?,
+    lazyListState: LazyListState,
+    contentPadding: PaddingValues,
 ) {
-    val lazyListState = rememberLazyListState()
     LaunchedEffect(currentMatchIndex, matchState) {
-        matchState.rowAt(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
+        matchState.rowOf(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
     }
 
     SelectionContainer {
         LazyColumn(
             state = lazyListState,
-            contentPadding = PaddingValues(vertical = 10.dp),
+            contentPadding = contentPadding,
             modifier = Modifier.fillMaxSize(),
         ) {
             items(count = index.rowCount, contentType = { "row" }) { i ->
                 val content = remember(index, i) { readRow(file, index, i) }
-                val rowMatches = matchState.offsetsFor(i)
-                val annotated = remember(content.text, rowMatches, query) {
-                    buildRowHighlight(content, rowMatches, query?.length ?: 0)
+                val rowMatches = matchState.indicesIn(i)
+                val annotated = remember(content.text, rowMatches, matchState) {
+                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches)
                 }
                 RowFrame(
                     gutter = if (index.isFirstOfLine(i)) index.lineNumber(i).toString() else "",
-                    isCurrentMatch = matchState.rowAt(currentMatchIndex) == i,
+                    isCurrentMatch = matchState.rowOf(currentMatchIndex) == i,
                     isMatch = rowMatches != null,
                 ) {
                     Text(
@@ -361,11 +391,14 @@ private fun SlicedBody(
     index: WrapIndex,
     matchState: MatchState,
     currentMatchIndex: Int,
-    query: String?,
+    lazyListState: LazyListState,
+    contentPadding: PaddingValues,
     charWidthPx: Float,
     contentWidthPx: Float,
 ) {
-    var offsetX by remember(index) { mutableFloatStateOf(0f) }
+    // Saveable like the vertical LazyListState beside it: panning right and rotating should not
+    // send the reader back to column 0 of a 4,000-column line.
+    var offsetX by rememberSaveable(index) { mutableFloatStateOf(0f) }
     val maxScroll = remember(index, charWidthPx, contentWidthPx) {
         (index.maxRowChars * charWidthPx - contentWidthPx).coerceAtLeast(0f)
     }
@@ -382,15 +415,13 @@ private fun SlicedBody(
         (ceil(contentWidthPx / charWidthPx).toInt() + SLICE_OVERSCAN_COLS).coerceAtLeast(1)
     }
 
-    val lazyListState = rememberLazyListState()
     LaunchedEffect(currentMatchIndex, matchState) {
-        val row = matchState.rowAt(currentMatchIndex)
+        val row = matchState.rowOf(currentMatchIndex)
         if (row != null) {
             lazyListState.animateScrollToItem(row)
             // Pan horizontally so the match is on screen. Column == byte only for pure ASCII; for
             // 2-byte scripts the byte offset overshoots, so skip auto-pan there (user pans manually).
-            // Offsets are appended in scan order (ascending), so first() is the row's minimum.
-            val matchOffset = matchState.offsetsFor(row)?.first()
+            val matchOffset = matchState.offsetOf(currentMatchIndex)
             if (index.singleByte && matchOffset != null) {
                 val col = (matchOffset - index.start(row)).toInt().coerceAtLeast(0)
                 offsetX = (col * charWidthPx - contentWidthPx / 3f).coerceIn(0f, maxScroll)
@@ -400,20 +431,20 @@ private fun SlicedBody(
 
     LazyColumn(
         state = lazyListState,
-        contentPadding = PaddingValues(vertical = 10.dp),
+        contentPadding = contentPadding,
         modifier = Modifier.fillMaxSize().scrollable(scrollState, Orientation.Horizontal),
     ) {
         items(count = index.rowCount, contentType = { "row" }) { i ->
             val slice = remember(index, i, firstCol, visibleCols) {
                 readSlice(file, index.start(i), index.end(i), firstCol, visibleCols, index.singleByte)
             }
-            val rowMatches = matchState.offsetsFor(i)
-            val annotated = remember(slice.text, slice.startByte, rowMatches, query) {
-                buildSliceHighlight(slice, rowMatches, query?.length ?: 0)
+            val rowMatches = matchState.indicesIn(i)
+            val annotated = remember(slice.text, slice.startByte, rowMatches, matchState) {
+                buildHighlight(slice.bytes, slice.text, slice.startByte, matchState, rowMatches)
             }
             RowFrame(
                 gutter = index.lineNumber(i).toString(), // rows == lines here
-                isCurrentMatch = matchState.rowAt(currentMatchIndex) == i,
+                isCurrentMatch = matchState.rowOf(currentMatchIndex) == i,
                 isMatch = rowMatches != null,
             ) {
                 Box(Modifier.fillMaxWidth().clipToBounds()) {
@@ -441,29 +472,29 @@ private fun FullLineBody(
     index: WrapIndex,
     matchState: MatchState,
     currentMatchIndex: Int,
-    query: String?,
+    lazyListState: LazyListState,
+    contentPadding: PaddingValues,
 ) {
-    val lazyListState = rememberLazyListState()
     LaunchedEffect(currentMatchIndex, matchState) {
-        matchState.rowAt(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
+        matchState.rowOf(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
     }
 
     SelectionContainer {
         LazyColumn(
             state = lazyListState,
-            contentPadding = PaddingValues(vertical = 10.dp),
+            contentPadding = contentPadding,
             modifier = Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),
         ) {
             items(count = index.rowCount, contentType = { "row" }) { i ->
                 // Compose lays out CJK with its own (variable) advances → alignment stays correct.
                 val content = remember(index, i) { readRow(file, index, i) }
-                val rowMatches = matchState.offsetsFor(i)
-                val annotated = remember(content.text, rowMatches, query) {
-                    buildRowHighlight(content, rowMatches, query?.length ?: 0)
+                val rowMatches = matchState.indicesIn(i)
+                val annotated = remember(content.text, rowMatches, matchState) {
+                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches)
                 }
                 RowFrame(
                     gutter = index.lineNumber(i).toString(), // rows == lines here
-                    isCurrentMatch = matchState.rowAt(currentMatchIndex) == i,
+                    isCurrentMatch = matchState.rowOf(currentMatchIndex) == i,
                     isMatch = rowMatches != null,
                 ) {
                     Text(text = annotated, style = NetstatType.Code, softWrap = false, maxLines = 1)
@@ -481,28 +512,15 @@ private fun RowFrame(
     isMatch: Boolean,
     content: @Composable () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                when {
-                    isCurrentMatch -> Modifier.background(CurrentMatchTint)
-                    isMatch -> Modifier.background(MatchTint)
-                    else -> Modifier
-                },
-            ),
-    ) {
-        DisableSelection {
-            Text(
-                text = gutter,
-                // LineNumber preset omits lineHeight; keep 24.sp so gutter aligns with the code rows.
-                style = NetstatType.LineNumber.copy(lineHeight = 24.sp),
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(GutterWidth).padding(end = GutterGap),
-            )
-        }
-        content()
-    }
+    CodeRow(
+        gutter = gutter,
+        modifier = when {
+            isCurrentMatch -> Modifier.background(NetstatColors.CurrentMatchRow)
+            isMatch -> Modifier.background(NetstatColors.MatchRow)
+            else -> Modifier
+        },
+        content = content,
+    )
 }
 
 /** Decoded content of one display row plus the bytes needed to map match offsets to char columns. */
@@ -624,50 +642,32 @@ private fun readSliceByChar(file: File, lineStart: Long, lineEnd: Long, firstCol
 }
 
 /**
- * Highlights a wrapped row's matches directly from their byte offsets — no `indexOf` re-scan, same
- * matcher the count/navigation used. Each offset's byte column is converted to a char column by
- * decoding only the row prefix; span length is the needle's char count ([queryLen]) since folding
- * is length-preserving per codepoint.
+ * Highlights the matches falling inside one rendered run (a wrapped row or a visible slice)
+ * directly from their byte offsets — no `indexOf` re-scan, same matcher the count/navigation used.
+ * Both ends of a match are converted from byte columns to char columns by decoding only the run's
+ * prefix, so a variable-length regex hit is marked exactly (plain search reports a constant length).
  */
-private fun buildRowHighlight(content: RowContent, matches: LongList?, queryLen: Int): AnnotatedString {
-    if (matches == null || matches.isEmpty() || queryLen == 0) return AnnotatedString(content.text)
-    val bytes = content.bytes
-    val textLen = content.text.length
+private fun buildHighlight(
+    bytes: ByteArray,
+    text: String,
+    baseByte: Long,
+    matches: MatchState,
+    range: IntRange?,
+): AnnotatedString {
+    if (range == null || text.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
-        append(content.text)
-        matches.forEach { offset ->
-            val byteCol = (offset - content.rowStart).toInt()
-            if (byteCol >= 0 && byteCol <= bytes.size) {
-                val startChar = if (byteCol == 0) 0 else String(bytes, 0, byteCol, Charsets.UTF_8).length
-                if (startChar < textLen) {
-                    addStyle(HighlightStyle, startChar, (startChar + queryLen).coerceAtMost(textLen))
-                }
-            }
-        }
-    }
-}
-
-/** Highlights matches that fall inside a visible slice; the byte offset is mapped to a char column. */
-private fun buildSliceHighlight(slice: SliceContent, matches: LongList?, queryLen: Int): AnnotatedString {
-    if (matches == null || matches.isEmpty() || queryLen == 0) return AnnotatedString(slice.text)
-    val bytes = slice.bytes
-    val textLen = slice.text.length
-    return buildAnnotatedString {
-        append(slice.text)
-        matches.forEach { offset ->
-            val byteInSlice = (offset - slice.startByte).toInt()
-            if (byteInSlice >= 0 && byteInSlice < bytes.size) {
-                val startChar = if (byteInSlice == 0) 0 else String(bytes, 0, byteInSlice, Charsets.UTF_8).length
-                if (startChar < textLen) {
-                    addStyle(HighlightStyle, startChar, (startChar + queryLen).coerceAtMost(textLen))
-                }
+        append(text)
+        for (i in range) {
+            val startByte = (matches.offsetAt(i) - baseByte).toInt()
+            if (startByte < 0 || startByte >= bytes.size) continue
+            val endByte = (startByte + matches.lengthAt(i)).coerceAtMost(bytes.size)
+            val startChar = if (startByte == 0) 0 else String(bytes, 0, startByte, Charsets.UTF_8).length
+            val endChar = String(bytes, 0, endByte, Charsets.UTF_8).length.coerceAtMost(text.length)
+            if (startChar < text.length && endChar > startChar) {
+                addStyle(HighlightStyle, startChar, endChar)
             }
         }
     }
 }
 
 private val HighlightStyle = SpanStyle(background = SearchHighlightColor)
-
-/** Row tint for the current search match; [MatchTint] marks the other (non-focused) matches. */
-private val CurrentMatchTint = Color(0xFFFFF3D6)
-private val MatchTint = Color(0x33FFDF9E)

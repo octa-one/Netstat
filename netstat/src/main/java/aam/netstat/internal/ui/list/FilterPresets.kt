@@ -1,9 +1,10 @@
 package aam.netstat.internal.ui.list
 
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.util.NetstatJson
 import android.content.Context
 import android.content.SharedPreferences
 import com.squareup.moshi.JsonClass
+import androidx.core.content.edit
 
 @JsonClass(generateAdapter = true)
 internal data class FilterStateJson(
@@ -21,10 +22,14 @@ internal data class FilterStateJson(
     val excludeTags: List<String>? = null,
     val contentType: String? = null,
     val hasError: Boolean? = null,
+    /** Application protocol (3c/3j). The connection scope is deliberately not saved: a preset
+     *  outlives the capture, and last session's transaction id points at nothing. */
+    val kind: String? = null,
+    val operationName: String? = null,
 )
 
-private val filterAdapter by lazy {
-    NetstatDelegateImpl.component.moshi().adapter(FilterStateJson::class.java)
+private val filterAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(FilterStateJson::class.java)
 }
 
 private fun FilterState.toJson(): String {
@@ -43,6 +48,8 @@ private fun FilterState.toJson(): String {
         excludeTags = excludeTags.takeIf { it.isNotEmpty() }?.toList(),
         contentType = contentType,
         hasError = hasError,
+        kind = kind,
+        operationName = operationName,
     )
     return filterAdapter.toJson(json)
 }
@@ -64,28 +71,45 @@ private fun filterFromJson(str: String): FilterState {
         excludeTags = json.excludeTags?.toSet() ?: emptySet(),
         contentType = json.contentType,
         hasError = json.hasError,
+        kind = json.kind,
+        operationName = json.operationName,
     )
 }
 
-internal class FilterPresets(context: Context) {
+/**
+ * Where saved presets live, as [PresetsController] needs them.
+ *
+ * An interface over four calls because the rules that matter — which name wins, what a save is
+ * allowed to overwrite — are the controller's, and they are worth testing without a device
+ * underneath them. [FilterPresets] is the real one; a test hands in a map.
+ */
+internal interface PresetStore {
+    fun save(name: String, filter: FilterState)
+    fun load(name: String): FilterState?
+    /** Every saved name, ordered — so a restored preset lands back where it was. */
+    fun getNames(): List<String>
+    fun delete(name: String)
+}
+
+internal class FilterPresets(context: Context) : PresetStore {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("netstat_filter_presets", Context.MODE_PRIVATE)
 
-    fun save(name: String, filter: FilterState) {
-        prefs.edit().putString(name, filter.toJson()).apply()
+    override fun save(name: String, filter: FilterState) {
+        prefs.edit { putString(name, filter.toJson()) }
     }
 
-    fun load(name: String): FilterState? {
+    override fun load(name: String): FilterState? {
         val json = prefs.getString(name, null) ?: return null
         return filterFromJson(json)
     }
 
-    fun getNames(): List<String> {
+    override fun getNames(): List<String> {
         return prefs.all.keys.toList().sorted()
     }
 
-    fun delete(name: String) {
-        prefs.edit().remove(name).apply()
+    override fun delete(name: String) {
+        prefs.edit { remove(name)}
     }
 }

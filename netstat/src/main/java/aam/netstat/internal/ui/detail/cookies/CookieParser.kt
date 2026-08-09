@@ -1,6 +1,7 @@
 package aam.netstat.internal.ui.detail.cookies
 
 import aam.netstat.internal.export.HeaderParser
+import aam.netstat.internal.ui.common.REDACTION_SENTINEL
 
 internal data class ParsedCookie(
     val name: String,
@@ -14,6 +15,13 @@ internal data class ParsedCookie(
     val sameSite: String? = null,
 )
 
+/**
+ * Splits the captured `Cookie` / `Set-Cookie` headers into individual cookies.
+ *
+ * Redaction happens per header, not per cookie: a configured `redactHeaders("Cookie")` stores the
+ * whole header value as [REDACTION_SENTINEL]. Rather than silently yielding nothing, the parser
+ * emits one entry carrying the sentinel so the viewer can show the masked row of design 1u.
+ */
 internal object CookieParser {
 
     fun parseSetCookieHeaders(headersJson: String?): List<ParsedCookie> {
@@ -21,7 +29,13 @@ internal object CookieParser {
         val setCookieValues = headers
             .filter { it.first.equals("Set-Cookie", ignoreCase = true) }
             .flatMap { it.second }
-        return setCookieValues.mapNotNull { parseSetCookie(it) }
+        return setCookieValues.mapNotNull { value ->
+            if (value.trim() == REDACTION_SENTINEL) {
+                ParsedCookie(name = "Set-Cookie", value = REDACTION_SENTINEL)
+            } else {
+                parseSetCookie(value)
+            }
+        }
     }
 
     fun parseCookieHeader(headersJson: String?): List<Pair<String, String>> {
@@ -30,10 +44,14 @@ internal object CookieParser {
             .filter { it.first.equals("Cookie", ignoreCase = true) }
             .flatMap { it.second }
         return cookieValues.flatMap { value ->
-            value.split(";").mapNotNull { pair ->
-                val parts = pair.trim().split("=", limit = 2)
-                if (parts.size == 2) parts[0].trim() to parts[1].trim()
-                else null
+            if (value.trim() == REDACTION_SENTINEL) {
+                listOf("Cookie" to REDACTION_SENTINEL)
+            } else {
+                value.split(";").mapNotNull { pair ->
+                    val parts = pair.trim().split("=", limit = 2)
+                    if (parts.size == 2) parts[0].trim() to parts[1].trim()
+                    else null
+                }
             }
         }
     }

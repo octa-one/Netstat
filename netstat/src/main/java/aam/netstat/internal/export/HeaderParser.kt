@@ -1,11 +1,11 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.util.NetstatJson
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Types
 
-private val headersAdapter: JsonAdapter<Map<String, List<String>>> by lazy {
-    NetstatDelegateImpl.component.moshi().adapter(
+private val headersAdapter: JsonAdapter<Map<String, List<String>>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(
         Types.newParameterizedType(
             Map::class.java,
             String::class.java,
@@ -17,12 +17,9 @@ private val headersAdapter: JsonAdapter<Map<String, List<String>>> by lazy {
 internal object HeaderParser {
     fun parse(json: String?): List<Pair<String, List<String>>> {
         if (json.isNullOrBlank()) return emptyList()
-        return try {
-            val map = headersAdapter.fromJson(json) ?: return emptyList()
-            map.entries.map { (key, values) -> key to values }
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return runCatching {
+            headersAdapter.fromJson(json)?.map { (key, values) -> key to values }
+        }.getOrNull().orEmpty()
     }
 
     fun parseFlat(json: String?): List<Pair<String, String>> {

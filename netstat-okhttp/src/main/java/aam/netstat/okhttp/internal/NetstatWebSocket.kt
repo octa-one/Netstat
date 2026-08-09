@@ -2,7 +2,6 @@ package aam.netstat.okhttp.internal
 
 import okhttp3.Request
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import okio.ByteString
 
 internal class NetstatWebSocket(

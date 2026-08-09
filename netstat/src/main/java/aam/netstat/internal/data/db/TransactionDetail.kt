@@ -1,7 +1,7 @@
 package aam.netstat.internal.data.db
 
 internal data class TransactionDetail(
-    val transaction: TransactionEntity,
+    val transaction: EntryEntity,
     val request: HttpRequestEntity?,
     val response: HttpResponseEntity?,
     val tags: List<String>,

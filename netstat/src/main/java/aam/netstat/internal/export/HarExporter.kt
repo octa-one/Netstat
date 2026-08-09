@@ -1,9 +1,10 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.data.db.EntryType
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
+import aam.netstat.internal.util.NetstatJson
 import android.util.Base64
 import com.squareup.moshi.JsonClass
 import java.time.Instant
@@ -80,8 +81,8 @@ internal data class HarTimings(
     val ssl: Long = -1,
 )
 
-private val harAdapter by lazy {
-    NetstatDelegateImpl.component.moshi().adapter(HarRoot::class.java).indent("  ")
+private val harAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(HarRoot::class.java).indent("  ")
 }
 
 internal object HarExporter {
@@ -93,7 +94,7 @@ internal object HarExporter {
         val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
             .withZone(ZoneOffset.UTC)
         val entries = transactions
-            .filter { it.transaction.type == "http" && it.request != null }
+            .filter { it.transaction.type == EntryType.HTTP && it.request != null }
             .map { detail ->
                 val req = detail.request!!
                 HarEntry(

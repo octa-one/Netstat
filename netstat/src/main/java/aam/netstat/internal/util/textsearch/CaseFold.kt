@@ -63,7 +63,7 @@ internal object CaseFold {
         if (lead == 0xD0) {
             if (trail in 0x90..0x9F) return trail + 0x20   // А–П -> а–п
             if (trail in 0xA0..0xAF) return trail - 0x20   // Р–Я -> р–я
-            if (trail == 0x81) return 0x91                 // Ё  -> ё
+            if (trail == 0x81) return 0x91                       // Ё  -> ё
         }
         return trail
     }

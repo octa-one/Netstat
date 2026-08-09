@@ -4,12 +4,14 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.NetstatDatabase
+import aam.netstat.internal.notification.CaptureControl
 import aam.netstat.internal.notification.NetstatNotificationManager
+import aam.netstat.internal.ui.detail.BodyDetailViewModel
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.detail.WebSocketFrameDetailViewModel
+import aam.netstat.internal.ui.export.ExportViewModel
 import aam.netstat.internal.ui.list.TransactionListViewModel
 import android.content.Context
-import com.squareup.moshi.Moshi
 import dagger.BindsInstance
 import dagger.Component
 import kotlinx.coroutines.CoroutineScope
@@ -23,13 +25,15 @@ internal interface NetstatComponent {
     fun config(): NetstatConfig
     fun database(): NetstatDatabase
     fun ioScope(): CoroutineScope
-    fun moshi(): Moshi
     fun repository(): TransactionRepository
     fun bodyStorage(): BodyStorage
     fun notificationManager(): NetstatNotificationManager
+    fun captureControl(): CaptureControl
 
     fun transactionListViewModel(): TransactionListViewModel
+    fun exportViewModel(): ExportViewModel
     fun transactionDetailViewModelFactory(): TransactionDetailViewModel.Factory
+    fun bodyDetailViewModelFactory(): BodyDetailViewModel.Factory
     fun webSocketFrameDetailViewModelFactory(): WebSocketFrameDetailViewModel.Factory
 
     @Component.Factory

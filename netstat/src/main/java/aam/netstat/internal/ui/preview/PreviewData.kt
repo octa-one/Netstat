@@ -1,11 +1,12 @@
 package aam.netstat.internal.ui.preview
 
+import aam.netstat.internal.data.db.EntryEntity
+import aam.netstat.internal.data.db.EntryType
+import aam.netstat.internal.data.db.FeedRow
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
-import aam.netstat.internal.data.db.TransactionEntity
-import aam.netstat.internal.data.db.TransactionSummary
-import aam.netstat.internal.data.db.WebSocketFrameEntity
+import aam.netstat.internal.data.db.WebSocketFrameRecord
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 
@@ -15,7 +16,10 @@ internal object PreviewData {
         Types.newParameterizedType(
             Map::class.java,
             String::class.java,
-            Types.newParameterizedType(List::class.java, String::class.java),
+            Types.newParameterizedType(
+                List::class.java,
+                String::class.java
+            ),
         )
     )
 
@@ -37,18 +41,18 @@ internal object PreviewData {
         "Content-Length" to "1234",
     )
 
-    val transaction = TransactionEntity(
+    val transaction = EntryEntity(
         id = 1L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "success",
         errorType = null,
         errorMessage = null,
     )
 
-    val failedTransaction = TransactionEntity(
+    val failedTransaction = EntryEntity(
         id = 2L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "failed",
         errorType = "SocketTimeoutException",
@@ -125,9 +129,9 @@ internal object PreviewData {
         tags = listOf("api-v1"),
     )
 
-    val summary200 = TransactionSummary(
+    val summary200 = FeedRow(
         id = 1L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "success",
         method = "GET",
@@ -144,9 +148,9 @@ internal object PreviewData {
         errorMessage = null,
     )
 
-    val summary404 = TransactionSummary(
+    val summary404 = FeedRow(
         id = 2L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "success",
         method = "GET",
@@ -163,9 +167,9 @@ internal object PreviewData {
         errorMessage = null,
     )
 
-    val summaryPost = TransactionSummary(
+    val summaryPost = FeedRow(
         id = 3L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "success",
         method = "POST",
@@ -182,9 +186,9 @@ internal object PreviewData {
         errorMessage = null,
     )
 
-    val summaryInProgress = TransactionSummary(
+    val summaryInProgress = FeedRow(
         id = 5L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = System.currentTimeMillis(),
         status = "in_progress",
         method = "POST",
@@ -201,9 +205,9 @@ internal object PreviewData {
         errorMessage = null,
     )
 
-    val summaryFailed = TransactionSummary(
+    val summaryFailed = FeedRow(
         id = 4L,
-        type = "http",
+        type = EntryType.HTTP,
         timestamp = 1712400000000L,
         status = "failed",
         method = "GET",
@@ -220,7 +224,7 @@ internal object PreviewData {
         errorMessage = "Connection timed out",
     )
 
-    val wsFrame = WebSocketFrameEntity(
+    val wsFrame = WebSocketFrameRecord(
         id = 10L,
         transactionId = 5L,
         timestamp = 1712400001000L,
@@ -233,7 +237,7 @@ internal object PreviewData {
         closeReason = null,
     )
 
-    val wsCloseFrame = WebSocketFrameEntity(
+    val wsCloseFrame = WebSocketFrameRecord(
         id = 11L,
         transactionId = 5L,
         timestamp = 1712400003000L,

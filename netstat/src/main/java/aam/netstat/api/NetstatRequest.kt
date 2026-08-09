@@ -1,5 +1,8 @@
 package aam.netstat.api
 
+import aam.netstat.api.NetstatRequest.Companion.fromBody
+
+
 /**
  * Captured request metadata. The body is not held inline — callers pass a [bodyRef] pointing to
  * bytes already persisted via [NetstatInitializer.writeBody], along with the size and an optional

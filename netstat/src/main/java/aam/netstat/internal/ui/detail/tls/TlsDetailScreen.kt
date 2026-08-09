@@ -1,9 +1,14 @@
 package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.di.transactionDetailFactory
+import aam.netstat.internal.ui.common.BannerTone
+import aam.netstat.internal.ui.common.CardRowDivider
 import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatDetailScaffold
+import aam.netstat.internal.ui.common.StateBanner
 import aam.netstat.internal.ui.common.formatAlpn
-import aam.netstat.internal.ui.common.formatTlsVersion
+import aam.netstat.internal.ui.common.rememberCopyAction
+import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
@@ -11,12 +16,9 @@ import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.SectionLabel
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,95 +31,66 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private val SecureDark = Color(0xFF06351C)
-private val SecureMid = Color(0xFF2C6A45)
-private val SecureCell = Color(0xFFE9F6EE)
-private val LeafDot = Color(0xFF0F7B3D)
-private val IntermediateDot = Color(0xFF7C9CD1)
-private val RootDot = Color(0xFFA9ACB6)
+// TlsStatus / tlsStatus() live in TlsComponents.kt — the transaction detail's Security card
+// shares the verdict so the two screens can never disagree.
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TlsDetailScreen(
     transactionId: Long,
     onBack: () -> Unit,
+    onCertificateClick: (Int) -> Unit = {},
     viewModel: TransactionDetailViewModel = viewModel(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
     val detail by viewModel.detail.collectAsState(initial = null)
+    val sections by viewModel.sections.collectAsState()
     val response = detail?.response
     val host = detail?.request?.host
 
     val tlsVersion = response?.tlsVersion
     val cipherSuite = response?.cipherSuite
-    val certs = remember(response?.certificateChain) { parseCertificateChain(response?.certificateChain) }
-    val secure = !TlsAnalyzer.isWeakCipher(cipherSuite) && !TlsAnalyzer.isWeakProtocol(tlsVersion)
-    val warnings = listOfNotNull(
-        TlsAnalyzer.getProtocolWarning(tlsVersion),
-        TlsAnalyzer.getCipherWarning(cipherSuite),
-    )
+    // Decoding an X.509 chain is not composition work — the ViewModel does it once, off the
+    // main thread, and both this screen and the per-certificate one read the result.
+    val certs = sections.certificates
+    val leaf = certs.firstOrNull()
+    val validity = remember(leaf) { leaf?.let { computeValidity(it.validFrom, it.validTo) } }
+    val status = tlsStatus(validity, leaf?.isExpired == true, tlsVersion, cipherSuite)
+    val pinning = remember(response?.pinning) { pinningInfo(response) }
 
-    Scaffold(
-        containerColor = NetstatColors.Screen,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Security", style = NetstatType.ScreenTitle.copy(fontSize = 16.sp))
-                        if (!host.isNullOrBlank()) {
-                            Text(host, style = NetstatType.ScreenSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NetstatColors.TextPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = NetstatColors.Screen),
-            )
-        },
+    val copy = rememberCopyAction()
+
+    NetstatDetailScaffold(
+        title = "Security",
+        subtitle = host,
+        onBack = onBack,
+        loading = detail == null,
     ) { innerPadding ->
         when {
-            detail == null -> Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
             tlsVersion == null && cipherSuite == null && certs.isEmpty() -> Box(
                 Modifier.fillMaxSize().padding(innerPadding),
                 contentAlignment = Alignment.Center,
@@ -129,46 +102,70 @@ internal fun TlsDetailScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SecureBanner(secure, tlsVersion, response?.httpProtocol, cipherSuite, certs.firstOrNull(), warnings)
-                certs.firstOrNull()?.let { CertificateBlock(it) }
-                certs.firstOrNull()?.subjectAltNames?.takeIf { it.isNotEmpty() }?.let { SanCard(it) }
-                certs.firstOrNull()?.let { FingerprintsCard(it) }
-                if (certs.isNotEmpty()) ChainCard(certs)
+                when (status) {
+                    TlsStatus.Secure -> SecureHeroCard(tlsVersion, response?.httpProtocol, cipherSuite, leaf)
+                    TlsStatus.Weak -> StateBanner(
+                        tone = BannerTone.Warning,
+                        title = "Weak configuration",
+                        subtitle = TlsAnalyzer.weaknessSummary(tlsVersion, cipherSuite),
+                        icon = Icons.Outlined.WarningAmber,
+                    )
+                    TlsStatus.Expiring -> StateBanner(
+                        tone = BannerTone.Warning,
+                        title = "Expires soon",
+                        subtitle = "Renew before requests start failing",
+                        icon = Icons.Outlined.GppMaybe,
+                    )
+                    TlsStatus.Expired -> StateBanner(
+                        tone = BannerTone.Error,
+                        title = "Certificate expired",
+                        subtitle = "Connections to this host are no longer trusted",
+                        icon = Icons.Outlined.GppMaybe,
+                    )
+                }
+                if (status == TlsStatus.Weak) {
+                    TlsValuesCard(tlsVersion, response?.httpProtocol, cipherSuite)
+                }
+                if (leaf != null && (status == TlsStatus.Expiring || status == TlsStatus.Expired)) {
+                    CertificateStatusCard(leaf, validity, expired = status == TlsStatus.Expired)
+                }
+                pinning?.let { info ->
+                    PinningCard(info) { pin -> copy(pin, "Pin copied") }
+                }
+                if (certs.isNotEmpty()) ChainCard(certs, onCertificateClick)
                 Spacer(Modifier.height(4.dp))
             }
         }
     }
 }
 
+/** The green hero of 1j: gradient card, 44dp shield tile and the 2x2 handshake grid. */
 @Composable
-private fun SecureBanner(
-    secure: Boolean,
+private fun SecureHeroCard(
     tlsVersion: String?,
     alpn: String?,
     cipher: String?,
     leaf: CertificateInfo?,
-    warnings: List<String>,
+    modifier: Modifier = Modifier,
 ) {
-    val brush = if (secure) Brush.linearGradient(listOf(NetstatColors.SecureContainer, SecureCell))
-    else Brush.verticalGradient(listOf(NetstatColors.ErrorBannerTop, NetstatColors.ErrorBannerBottom))
-    val iconBg = if (secure) LeafDot else NetstatColors.Error
-    val title = if (secure) "Connection is secure" else "Connection may be insecure"
-    val subtitle = if (secure) "Verified certificate · no issues found" else "Weak TLS configuration detected"
-
     Column(
-        modifier = Modifier.fillMaxWidth().clip(NetstatShapes.Card).background(brush).padding(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(NetstatShapes.Card)
+            .background(Brush.linearGradient(listOf(NetstatColors.SecureContainer, NetstatColors.SecureCell)))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(iconBg),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(NetstatColors.SecureGreen),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    if (secure) Icons.Outlined.VerifiedUser else Icons.Default.Warning,
+                    Icons.Outlined.VerifiedUser,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
@@ -176,36 +173,35 @@ private fun SecureBanner(
             }
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(title, style = NetstatType.BannerTitle.copy(color = if (secure) SecureDark else NetstatColors.ErrorTitle))
-                Text(subtitle, style = NetstatType.BannerSubtitle.copy(color = if (secure) SecureMid else NetstatColors.OnErrorContainer))
+                Text("Connection is secure", style = NetstatType.BannerTitle.copy(color = NetstatColors.SecureDark))
+                Text(
+                    "Verified certificate · no issues found",
+                    style = NetstatType.BannerSubtitle.copy(color = NetstatColors.SecureMid),
+                )
             }
         }
-        if (secure) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(LeafDot.copy(alpha = 0.16f)),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NetstatColors.SecureGreen.copy(alpha = 0.16f)),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Row(
-                    modifier = Modifier.height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    GreenCell("Protocol", formatTlsVersion(tlsVersion), Modifier.weight(1f).fillMaxHeight())
-                    GreenCell("ALPN", formatAlpn(alpn), Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(
-                    modifier = Modifier.height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    GreenCell("Cipher", cipher?.let(::shortenCipher) ?: "—", Modifier.weight(1f).fillMaxHeight(), valueFontSize = 12.sp)
-                    GreenCell("Signature", shortenSignature(leaf?.signatureAlgorithm), Modifier.weight(1f).fillMaxHeight())
-                }
+                GreenCell("Protocol", tlsVersionLabel(tlsVersion), Modifier.weight(1f).fillMaxHeight())
+                GreenCell("ALPN", formatAlpn(alpn), Modifier.weight(1f).fillMaxHeight())
             }
-        } else {
-            warnings.forEach { w ->
-                Text(w, fontSize = 12.5.sp, color = NetstatColors.OnErrorContainer, lineHeight = 18.sp)
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                // The design's 4th cell is "Key exchange"; OkHttp's Handshake doesn't expose the
+                // negotiated group, so we show the certificate's signature algorithm instead.
+                GreenCell("Cipher", cipher?.let(::shortenCipher) ?: "—", Modifier.weight(1f).fillMaxHeight(), valueFontSize = 12.sp)
+                GreenCell("Signature", shortenSignature(leaf?.signatureAlgorithm), Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
@@ -219,192 +215,224 @@ private fun GreenCell(
     valueFontSize: TextUnit = 13.sp,
 ) {
     Column(
-        modifier = modifier.background(SecureCell).padding(horizontal = 13.dp, vertical = 11.dp),
+        modifier = modifier.background(NetstatColors.SecureCell).padding(horizontal = 13.dp, vertical = 11.dp),
     ) {
-        Text(label.uppercase(), style = NetstatType.SectionLabel.copy(fontSize = 10.sp, color = SecureMid))
+        Text(label.uppercase(), style = NetstatType.SectionLabel.copy(fontSize = 10.sp, color = NetstatColors.SecureMid))
         Spacer(Modifier.height(3.dp))
-        Text(value, style = NetstatType.StatValueSmall.copy(fontSize = valueFontSize, color = SecureDark), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = NetstatType.StatValueSmall.copy(fontSize = valueFontSize, color = NetstatColors.SecureDark), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** Design 3a: the handshake values as rows, with the weak ones tinted amber and flagged. */
 @Composable
-private fun CertificateBlock(leaf: CertificateInfo) {
-    NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
+private fun TlsValuesCard(
+    tlsVersion: String?,
+    alpn: String?,
+    cipher: String?,
+    modifier: Modifier = Modifier,
+) {
+    val keyExchange = TlsAnalyzer.keyExchange(cipher)
+    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        TlsValueRow("Protocol", tlsVersionLabel(tlsVersion), weak = TlsAnalyzer.isWeakProtocol(tlsVersion))
+        CardRowDivider()
+        TlsValueRow(
+            "Cipher",
+            cipher?.let(::cipherBody) ?: "—",
+            weak = TlsAnalyzer.isWeakCipher(cipher),
+        )
+        CardRowDivider()
+        TlsValueRow("ALPN", formatAlpn(alpn))
+        if (keyExchange != null) {
+            CardRowDivider()
+            TlsValueRow("Key exchange", keyExchange, weak = TlsAnalyzer.isWeakKeyExchange(keyExchange))
+        }
+    }
+}
+
+/** Designs 2y/2z: who the certificate is for, and how much life it has left. */
+@Composable
+private fun CertificateStatusCard(
+    leaf: CertificateInfo,
+    validity: Validity?,
+    expired: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val (fromLabel, toLabel) = remember(leaf) { formatValidityRange(leaf.validFrom, leaf.validTo) }
+    val tone = validityTone(validity, expired)
+    val textTone = validityTextTone(validity, expired)
+    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
         SectionLabel("Certificate")
         Spacer(Modifier.height(13.dp))
-        Field("Issued to", "CN = ${extractCN(leaf.subject)}")
+        LabeledMonoValue("Issued to", "CN = ${extractCN(leaf.subject)}")
         Spacer(Modifier.height(11.dp))
-        Field("Issued by", issuerLabel(leaf.issuer))
-        val validity = remember(leaf) { computeValidity(leaf.validFrom, leaf.validTo) }
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(formatCertShort(leaf.validFrom), style = NetstatType.Meta.copy(fontSize = 11.sp))
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 10.dp)
-                    .height(6.dp)
-                    .clip(CircleShape)
-                    .background(NetstatColors.DividerStrong),
-            ) {
-                val frac = validity?.progress ?: if (leaf.isExpired) 1f else 0.5f
-                Box(
-                    Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).height(6.dp).clip(CircleShape)
-                        .background(if (leaf.isExpired) NetstatColors.Error else Color(0xFF5AB87A)),
-                )
-            }
-            Text(formatCertShort(leaf.validTo), style = NetstatType.Meta.copy(fontSize = 11.sp))
+        LabeledMonoValue("Issued by", issuerLabel(leaf.issuer))
+        Spacer(Modifier.height(11.dp))
+        LabeledMonoValue(
+            label = if (expired) "Status" else "Expires in",
+            value = expiryLabel(validity, expired),
+            valueColor = textTone,
+        )
+        Spacer(Modifier.height(13.dp))
+        // The bar shows what is *left*: elapsed life is the neutral track, remaining is toned.
+        ValidityBar(progress = if (expired) 1f else (validity?.progress ?: 0.5f), tone = tone)
+        Spacer(Modifier.height(7.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(fromLabel, style = NetstatType.Meta.copy(fontSize = 11.sp))
+            Text(toLabel, style = NetstatType.Meta.copy(fontSize = 11.sp, color = textTone))
         }
-        Spacer(Modifier.height(9.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val expired = leaf.isExpired || (validity?.expired == true)
-            Box(Modifier.size(7.dp).clip(CircleShape).background(if (expired) NetstatColors.Error else Color(0xFF5AB87A)))
-            Spacer(Modifier.width(7.dp))
-            Text(
-                when {
-                    expired -> "Certificate expired"
-                    validity != null -> "${validity.daysRemaining} days remaining"
-                    else -> "Valid"
-                },
-                style = NetstatType.Chip.copy(color = if (expired) NetstatColors.Error else LeafDot),
+    }
+}
+
+/** Design 1j: the chain as a timeline, every node opening its certificate (1v). */
+@Composable
+private fun ChainCard(
+    certs: List<CertificateInfo>,
+    onCertificateClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
+        SectionLabel("Certificate chain")
+        Spacer(Modifier.height(11.dp))
+        certs.forEachIndexed { index, cert ->
+            CertChainRow(
+                subject = extractCN(cert.subject),
+                role = chainRole(index, certs.lastIndex),
+                isLeaf = index == 0,
+                isLast = index == certs.lastIndex,
+                onClick = { onCertificateClick(index) },
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SanCard(sans: List<String>) {
-    NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Subject alternative names")
-        Spacer(Modifier.height(11.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            sans.forEach { san ->
-                Text(
-                    san,
-                    style = NetstatType.Value.copy(fontSize = 12.sp),
-                    modifier = Modifier.clip(NetstatShapes.Chip).background(Color(0xFFE7E6EE)).padding(horizontal = 11.dp, vertical = 5.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FingerprintsCard(leaf: CertificateInfo) {
-    val clipboard = LocalClipboardManager.current
-    NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Fingerprints")
-        Spacer(Modifier.height(12.dp))
-        FingerprintRow("SHA-256", leaf.sha256Fingerprint) { clipboard.setText(AnnotatedString(leaf.sha256Fingerprint)) }
-        Spacer(Modifier.height(12.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.DividerStrong))
-        Spacer(Modifier.height(12.dp))
-        FingerprintRow("SHA-1", leaf.sha1Fingerprint) { clipboard.setText(AnnotatedString(leaf.sha1Fingerprint)) }
-    }
-}
-
-@Composable
-private fun FingerprintRow(label: String, value: String, onCopy: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = NetstatColors.TextSecondary, modifier = Modifier.weight(1f))
-        Icon(
-            Icons.Outlined.ContentCopy,
-            contentDescription = "Copy $label",
-            tint = NetstatColors.TextMuted,
-            modifier = Modifier.size(16.dp).clickable(onClick = onCopy),
-        )
-    }
-    Spacer(Modifier.height(4.dp))
-    Text(value, style = NetstatType.Value.copy(fontSize = 11.5.sp, lineHeight = 18.sp))
-}
-
-@Composable
-private fun ChainCard(certs: List<CertificateInfo>) {
-    NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Certificate chain")
-        Spacer(Modifier.height(9.dp))
-        certs.forEachIndexed { index, cert ->
-            val isLast = index == certs.lastIndex
-            val dotColor = when {
-                index == 0 -> LeafDot
-                isLast -> RootDot
-                else -> IntermediateDot
-            }
-            val role = when {
-                index == 0 -> "leaf · end-entity"
-                isLast -> "root · trusted"
-                else -> "intermediate"
-            }
-            if (index != 0) Spacer(Modifier.height(2.dp))
-            Row {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(11.dp)) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
-                    if (!isLast) Box(Modifier.width(2.dp).height(20.dp).background(NetstatColors.Outline))
-                }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.padding(bottom = if (isLast) 0.dp else 6.dp)) {
-                    Text(extractCN(cert.subject), style = NetstatType.CardTitle.copy(fontSize = 13.sp))
-                    Text(role, style = NetstatType.Meta.copy(fontSize = 11.sp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Field(label: String, value: String) {
-    Text(label, style = NetstatType.Caption.copy(color = NetstatColors.TextMuted))
-    Spacer(Modifier.height(2.dp))
-    Text(value, style = NetstatType.Value)
-}
-
 // --- Previews ---
 
-private val previewLeafCert = CertificateInfo(
-    subject = "CN=api.example.com",
+internal val previewLeafCert = CertificateInfo(
+    subject = "CN=*.example.com, O=Example Ltd",
     issuer = "CN=R3, O=Let's Encrypt",
-    validFrom = "2026-01-01T00:00:00Z",
-    validTo = "2026-03-31T23:59:59Z",
-    serialNumber = "04AF3B9C21D8",
-    signatureAlgorithm = "SHA256withRSA",
-    sha256Fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
-    sha1Fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD",
-    subjectAltNames = listOf("api.example.com", "www.example.com"),
+    validFrom = "2026-05-16T00:00:00Z",
+    validTo = "2026-09-11T23:59:59Z",
+    serialNumber = "049F2C7B1EA366D0",
+    signatureAlgorithm = "SHA256withECDSA",
+    sha256Fingerprint = "96:BC:EC:06:26:49:76:F3:74:60:77:9A:CF:28:C5:A7:CF:E8:A3:C0:AA:E1:1A:8F:FC:EE:05:C0:BD:DF:08:C6",
+    sha1Fingerprint = "CA:BD:2A:79:A1:07:6A:31:F2:1D:25:36:35:CB:03:9D:43:29:A5:E8",
+    subjectAltNames = listOf("example.com", "*.example.com", "api.example.com", "cdn.example.com"),
+    publicKeyAlgorithm = "ECDSA P-256",
+)
+
+internal val previewChain = listOf(
+    previewLeafCert,
+    CertificateInfo(
+        subject = "CN=R3, O=Let's Encrypt",
+        issuer = "CN=ISRG Root X1, O=Internet Security Research Group",
+        validFrom = "2024-09-04T00:00:00Z",
+        validTo = "2027-09-15T16:00:00Z",
+        serialNumber = "912B084ACF0C18A753F6D62E25A75F5A",
+        signatureAlgorithm = "SHA256withRSA",
+        sha256Fingerprint = "73:0C:1B:DC:D8:5F:57:CE:5D:C0:BB:A7:33:E5:F1:BA:5A:92:5B:2A:77:1D:64:0A:26:F7:A4:54:22:4D:AD:3B",
+        sha1Fingerprint = "A0:53:37:5B:FE:84:E8:B7:48:78:2C:7C:EE:15:82:7A:6A:F5:A4:05",
+        publicKeyAlgorithm = "RSA 2048",
+    ),
+    CertificateInfo(
+        subject = "CN=ISRG Root X1, O=Internet Security Research Group",
+        issuer = "CN=ISRG Root X1, O=Internet Security Research Group",
+        validFrom = "2015-06-04T11:04:38Z",
+        validTo = "2035-06-04T11:04:38Z",
+        serialNumber = "8210CFB0D240E3594463E0BB63828B00",
+        signatureAlgorithm = "SHA256withRSA",
+        sha256Fingerprint = "96:BC:EC:06:26:49:76:F3:74:60:77:9A:CF:28:C5:A7:CF:E8:A3:C0:AA:E1:1A:8F:FC:EE:05:C0:BD:DF:08:C6",
+        sha1Fingerprint = "CA:BD:2A:79:A1:07:6A:31:F2:1D:25:36:35:CB:03:9D:43:29:A5:E8",
+        publicKeyAlgorithm = "RSA 4096",
+    ),
 )
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
-private fun SecureBannerPreview() {
+private fun SecureHeroCardPreview() {
     NetstatTheme {
-        SecureBanner(
-            secure = true,
-            tlsVersion = "TLSv1.3",
-            alpn = "h2",
-            cipher = "TLS_AES_128_GCM_SHA256",
-            leaf = previewLeafCert,
-            warnings = emptyList(),
-        )
+        Column(Modifier.padding(14.dp)) {
+            SecureHeroCard(
+                tlsVersion = "TLSv1.3",
+                alpn = "h2",
+                cipher = "TLS_AES_128_GCM_SHA256",
+                leaf = previewLeafCert,
+            )
+        }
     }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
-private fun SecureBannerWarningsPreview() {
+private fun WeakConfigurationPreview() {
     NetstatTheme {
-        SecureBanner(
-            secure = false,
-            tlsVersion = "TLSv1.2",
-            alpn = null,
-            cipher = null,
-            leaf = previewLeafCert.copy(isExpired = true),
-            warnings = listOf("Certificate is expired", "Weak cipher suite"),
-        )
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StateBanner(
+                tone = BannerTone.Warning,
+                title = "Weak configuration",
+                subtitle = TlsAnalyzer.weaknessSummary("TLSv1", "TLS_RSA_WITH_AES_128_CBC_SHA"),
+                icon = Icons.Outlined.WarningAmber,
+            )
+            TlsValuesCard("TLSv1", "http/1.1", "TLS_RSA_WITH_AES_128_CBC_SHA")
+        }
     }
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
-private fun CertificateBlockPreview() {
-    NetstatTheme { CertificateBlock(leaf = previewLeafCert) }
+private fun ExpiringCertificatePreview() {
+    NetstatTheme {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StateBanner(
+                tone = BannerTone.Warning,
+                title = "Expires soon",
+                subtitle = "Renew before requests start failing",
+                icon = Icons.Outlined.GppMaybe,
+            )
+            CertificateStatusCard(
+                leaf = previewLeafCert.copy(
+                    subject = "CN=staging.example.com",
+                    validFrom = "2026-06-20T00:00:00Z",
+                    validTo = "2026-08-13T00:00:00Z",
+                ),
+                validity = Validity(progress = 0.92f, daysRemaining = 5L, expired = false),
+                expired = false,
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun ExpiredCertificatePreview() {
+    NetstatTheme {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StateBanner(
+                tone = BannerTone.Error,
+                title = "Certificate expired",
+                subtitle = "Connections to this host are no longer trusted",
+                icon = Icons.Outlined.GppMaybe,
+            )
+            CertificateStatusCard(
+                leaf = previewLeafCert.copy(
+                    subject = "CN=legacy.example.com",
+                    validFrom = "2025-05-16T00:00:00Z",
+                    validTo = "2026-08-05T00:00:00Z",
+                    isExpired = true,
+                ),
+                validity = Validity(progress = 1f, daysRemaining = -3L, expired = true),
+                expired = true,
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
+@Composable
+private fun ChainCardPreview() {
+    NetstatTheme {
+        Column(Modifier.padding(14.dp)) { ChainCard(previewChain, onCertificateClick = {}) }
+    }
 }

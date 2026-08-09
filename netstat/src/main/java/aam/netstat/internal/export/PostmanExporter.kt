@@ -1,8 +1,9 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.data.db.EntryType
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.TransactionDetail
+import aam.netstat.internal.util.NetstatJson
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import java.util.UUID
@@ -48,8 +49,8 @@ internal data class PostmanUrl(
 @JsonClass(generateAdapter = true)
 internal data class PostmanBody(val mode: String = "raw", val raw: String)
 
-private val collectionAdapter by lazy {
-    NetstatDelegateImpl.component.moshi().adapter(PostmanCollection::class.java).indent("  ")
+private val collectionAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(PostmanCollection::class.java).indent("  ")
 }
 
 internal object PostmanExporter {
@@ -59,7 +60,7 @@ internal object PostmanExporter {
         bodyResolver: (String) -> ByteArray?,
     ): String {
         val items = transactions
-            .filter { it.transaction.type == "http" && it.request != null }
+            .filter { it.transaction.type == EntryType.HTTP && it.request != null }
             .map { detail -> buildItem(detail.request!!, bodyResolver) }
 
         val collection = PostmanCollection(

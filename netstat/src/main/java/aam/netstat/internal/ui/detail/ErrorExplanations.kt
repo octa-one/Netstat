@@ -1,5 +1,7 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.internal.ui.detail.ErrorExplanations.summary
+import aam.netstat.internal.ui.detail.ErrorExplanations.tips
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -11,7 +13,7 @@ import androidx.compose.ui.text.withStyle
  * Human-readable guidance for failed transactions (design 1L). Provides a one-line [summary]
  * for the error banner subtitle and an icon-bulleted [tips] list for the "What to check" card.
  * Nothing here is synthesized from the transaction — it is fixed guidance keyed on the
- * exception class name captured in [aam.netstat.internal.data.db.TransactionEntity.errorType].
+ * exception class name captured in [aam.netstat.internal.data.db.EntryEntity.errorType].
  */
 internal object ErrorExplanations {
 

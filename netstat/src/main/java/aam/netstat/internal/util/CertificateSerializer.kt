@@ -1,6 +1,7 @@
 package aam.netstat.internal.util
 
 import aam.netstat.internal.ui.detail.tls.CertificateInfo
+import aam.netstat.internal.ui.detail.tls.publicKeyLabel
 import aam.netstat.internal.ui.detail.tls.serializeCertificateChain
 import androidx.annotation.RestrictTo
 import java.security.MessageDigest
@@ -43,6 +44,7 @@ object CertificateSerializer {
             subjectAltNames = sans,
             isExpired = cert.notAfter.time < System.currentTimeMillis(),
             version = cert.version,
+            publicKeyAlgorithm = runCatching { publicKeyLabel(cert.publicKey) }.getOrDefault(""),
         )
     }
 

@@ -151,3 +151,9 @@ internal fun MetaText(text: String, modifier: Modifier = Modifier) {
         modifier = modifier,
     )
 }
+
+/** The " · " separator between meta values — every meta row in the design uses this glyph. */
+@Composable
+internal fun MetaDot(modifier: Modifier = Modifier) {
+    Text(" · ", style = NetstatType.Meta.copy(color = NetstatColors.Outline), modifier = modifier)
+}

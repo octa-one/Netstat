@@ -2,6 +2,7 @@ package aam.netstat
 
 import aam.netstat.api.Netstat
 import aam.netstat.okhttp.NetstatOkHttp
+import aam.netstat.ui.theme.NetstatTheme
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -22,9 +25,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import aam.netstat.ui.theme.NetstatTheme
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,6 +32,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val client by lazy {
+private val client by lazy(LazyThreadSafetyMode.NONE) {
     NetstatOkHttp.configure(OkHttpClient.Builder()).build()
 }
 
@@ -75,6 +76,14 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
                 client.newCall(
                     Request.Builder().url("https://jsonplaceholder.typicode.com/posts").build()
                 ).execute().close()
+            }
+        }
+
+        DemoButton("GET with 40 headers") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                val builder = Request.Builder().url("https://jsonplaceholder.typicode.com/posts/1")
+                repeat(40) { i -> builder.addHeader("x-demo-header-$i", "value-$i") }
+                client.newCall(builder.build()).execute().close()
             }
         }
 
@@ -166,6 +175,43 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
             }
         }
 
+        DemoButton("GraphQL query (countries)") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                Netstat.withTags("graphql") {
+                    client.newCall(graphQlRequest(COUNTRIES_QUERY, """{"code":"BR"}""")).execute().close()
+                }
+            }
+        }
+
+        // The point of the GraphQL screens: the transport succeeded and the operation did not.
+        DemoButton("GraphQL with errors") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                Netstat.withTags("graphql") {
+                    client.newCall(graphQlRequest(BROKEN_QUERY, "{}")).execute().close()
+                }
+            }
+        }
+
+        // A real, endless server-sent-events feed. Read for a few seconds so the row goes LIVE and
+        // then ENDED, which is the whole lifecycle the stream screens show.
+        DemoButton("SSE stream (Wikimedia, 8s)") {
+            scope.launch(Dispatchers.IO + NoopHandler) {
+                Netstat.withTags("sse") {
+                    client.newCall(
+                        Request.Builder()
+                            .url("https://stream.wikimedia.org/v2/stream/recentchange")
+                            .build()
+                    ).execute().use { response ->
+                        val source = response.body.source()
+                        val deadline = System.currentTimeMillis() + 8_000
+                        while (System.currentTimeMillis() < deadline) {
+                            if (source.readUtf8Line() == null) break
+                        }
+                    }
+                }
+            }
+        }
+
         DemoButton("WebSocket echo") {
             scope.launch(Dispatchers.IO + NoopHandler) {
                 Netstat.tag("websocket")
@@ -201,6 +247,41 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
             Text("Open Netstat")
         }
     }
+}
+
+private const val GRAPHQL_ENDPOINT = "https://countries.trevorblades.com/"
+
+private val COUNTRIES_QUERY = """
+    query CountryDetail(${'$'}code: ID!) {
+      country(code: ${'$'}code) {
+        name
+        capital
+        currency
+        languages { name }
+      }
+    }
+""".trimIndent()
+
+/** Asks for a field the schema does not have, so the response carries a GraphQL `errors` array. */
+private val BROKEN_QUERY = """
+    query BrokenLookup {
+      country(code: "BR") {
+        name
+        populationInMillions
+      }
+    }
+""".trimIndent()
+
+/** The wire form every GraphQL client sends: the document and its variables in a JSON envelope. */
+private fun graphQlRequest(document: String, variables: String): Request {
+    val payload = JSONObject()
+        .put("query", document)
+        .put("variables", JSONObject(variables))
+        .toString()
+    return Request.Builder()
+        .url(GRAPHQL_ENDPOINT)
+        .post(payload.toRequestBody("application/json".toMediaType()))
+        .build()
 }
 
 @Composable

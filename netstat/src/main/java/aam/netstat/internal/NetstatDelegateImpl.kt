@@ -10,7 +10,6 @@ import aam.netstat.internal.di.DaggerNetstatComponent
 import aam.netstat.internal.di.NetstatComponent
 import android.content.Context
 import android.content.Intent
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 internal object NetstatDelegateImpl : NetstatDelegate {
@@ -30,6 +29,25 @@ internal object NetstatDelegateImpl : NetstatDelegate {
                 createChannel()
                 show(0, 0)
             }
+        }
+        reconcileLastRun()
+    }
+
+    /**
+     * Cleans up after whatever the previous run of this process was in the middle of.
+     *
+     * Two things outlive a process that is killed: rows nothing will ever complete (see
+     * [aam.netstat.internal.data.TransactionRepository.reconcileInterrupted]) and body files nothing
+     * points at (see [aam.netstat.internal.data.body.BodyStorage.pruneOrphans]). Both are only
+     * identifiable at startup, before this process has captured anything of its own, and both run
+     * on the same coroutine so the prune sees the rows the reconcile just settled.
+     */
+    private fun reconcileLastRun() {
+        val startedAt = System.currentTimeMillis()
+        component.ioScope().launch {
+            // An inspector must not take its host down over housekeeping.
+            runCatching { component.repository().reconcileInterrupted() }
+            runCatching { component.repository().pruneOrphanBodies(startedAt) }
         }
     }
 

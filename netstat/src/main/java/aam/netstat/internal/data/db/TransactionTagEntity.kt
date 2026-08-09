@@ -7,7 +7,7 @@ import androidx.room.ForeignKey
     tableName = "transaction_tags",
     primaryKeys = ["transactionId", "tag"],
     foreignKeys = [ForeignKey(
-        entity = TransactionEntity::class,
+        entity = EntryEntity::class,
         parentColumns = ["id"],
         childColumns = ["transactionId"],
         onDelete = ForeignKey.CASCADE,

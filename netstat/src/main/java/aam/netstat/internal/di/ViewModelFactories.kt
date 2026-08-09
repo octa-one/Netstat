@@ -16,9 +16,20 @@ internal fun transactionListFactory(): ViewModelProvider.Factory = viewModelFact
     initializer { NetstatDelegateImpl.component.transactionListViewModel() }
 }
 
+internal fun exportFactory(): ViewModelProvider.Factory = viewModelFactory {
+    initializer { NetstatDelegateImpl.component.exportViewModel() }
+}
+
 internal fun transactionDetailFactory(transactionId: Long): ViewModelProvider.Factory = viewModelFactory {
     initializer {
         NetstatDelegateImpl.component.transactionDetailViewModelFactory().create(transactionId)
+    }
+}
+
+/** [type] is the nav argument: "request" or "response" — each gets its own body screen state. */
+internal fun bodyDetailFactory(transactionId: Long, type: String): ViewModelProvider.Factory = viewModelFactory {
+    initializer {
+        NetstatDelegateImpl.component.bodyDetailViewModelFactory().create(transactionId, type)
     }
 }
 

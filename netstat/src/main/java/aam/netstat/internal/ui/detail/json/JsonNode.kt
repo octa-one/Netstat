@@ -7,7 +7,17 @@ internal sealed class JsonNode {
     data class ObjectNode(val entries: List<Pair<String, JsonNode>>) : JsonNode()
     data class ArrayNode(val elements: List<JsonNode>) : JsonNode()
     data class StringNode(val value: String) : JsonNode()
-    data class NumberNode(val value: Number) : JsonNode()
+    /**
+     * A JSON number, kept as the text that arrived.
+     *
+     * Parsing it into a `Number` for display loses the wire form: a 21-digit id does not fit a
+     * `Long`, becomes a `Double` and renders as `1.2345678901234568E20`, and `1e999` renders as
+     * `Infinity`. An inspector that rewrites what the server sent is worse than useless, so the
+     * lexeme is what gets shown and [value] exists only for callers that need arithmetic.
+     */
+    data class NumberNode(val raw: String) : JsonNode() {
+        val value: Number get() = raw.toLongOrNull() ?: raw.toDoubleOrNull() ?: 0
+    }
     data class BooleanNode(val value: Boolean) : JsonNode()
     data object NullNode : JsonNode()
 
@@ -24,11 +34,8 @@ internal sealed class JsonNode {
             JsonReader.Token.BEGIN_OBJECT -> readObject(reader)
             JsonReader.Token.BEGIN_ARRAY -> readArray(reader)
             JsonReader.Token.STRING -> StringNode(reader.nextString())
-            JsonReader.Token.NUMBER -> {
-                val raw = reader.nextString()
-                val number: Number = raw.toLongOrNull() ?: raw.toDouble()
-                NumberNode(number)
-            }
+            // nextString() on a NUMBER hands back the lexeme untouched, which is the point.
+            JsonReader.Token.NUMBER -> NumberNode(reader.nextString())
             JsonReader.Token.BOOLEAN -> BooleanNode(reader.nextBoolean())
             JsonReader.Token.NULL -> { reader.nextNull<Unit>(); NullNode }
             else -> { reader.skipValue(); StringNode("") }

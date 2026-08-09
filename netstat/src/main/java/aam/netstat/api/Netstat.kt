@@ -1,7 +1,7 @@
 package aam.netstat.api
 
+import aam.netstat.api.Netstat.show
 import android.content.Context
-import android.content.Intent
 
 object Netstat {
 
@@ -36,11 +36,28 @@ object Netstat {
         NetstatInitializer.logTransaction(request, response, tags)
     }
 
-    fun show(context: Context) {
+    /**
+     * Opens the inspector.
+     *
+     * [preset] takes a filter preset string — the `netstat:1;method=POST;status=5xx` form the Share
+     * sheet produces — and opens the list already filtered by it. The filter is applied and nothing
+     * else: it is not saved as a preset and no sheet is opened over the list. Undo sits on the
+     * confirmation snackbar, and a string that cannot be read leaves the list alone and says so.
+     */
+    @JvmOverloads
+    fun show(context: Context, preset: String? = null) {
         check(isInitialized) { "Call Netstat.init() first" }
         val intent = NetstatInitializer.getLaunchIntent(context)
+        preset?.takeIf { it.isNotBlank() }?.let { intent.putExtra(EXTRA_PRESET, it) }
         context.startActivity(intent)
     }
+
+    /**
+     * Intent extra [show] puts the preset string in. Exposed so a host app that builds the launch
+     * intent itself — a dev-menu entry, its own deep link — can carry one too. The inspector's
+     * activity is not exported, so this is an in-process handoff; there is no way in from `adb`.
+     */
+    const val EXTRA_PRESET = "aam.netstat.extra.PRESET"
 
     fun tag(vararg tags: String) {
         currentTags.get()?.addAll(tags) ?: currentTags.set(tags.toMutableList())

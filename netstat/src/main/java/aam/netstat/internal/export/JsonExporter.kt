@@ -1,7 +1,7 @@
 package aam.netstat.internal.export
 
-import aam.netstat.internal.NetstatDelegateImpl
 import aam.netstat.internal.data.db.TransactionDetail
+import aam.netstat.internal.util.NetstatJson
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Types
 import java.time.Instant
@@ -43,14 +43,14 @@ internal data class JsonExportResponse(
     val body: String? = null,
 )
 
-private val listAdapter by lazy {
-    NetstatDelegateImpl.component.moshi().adapter<List<JsonExportTransaction>>(
+private val listAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter<List<JsonExportTransaction>>(
         Types.newParameterizedType(List::class.java, JsonExportTransaction::class.java)
     ).indent("  ")
 }
 
-private val headersAdapter by lazy {
-    NetstatDelegateImpl.component.moshi().adapter<Map<String, List<String>>>(
+private val headersAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter<Map<String, List<String>>>(
         Types.newParameterizedType(
             Map::class.java,
             String::class.java,

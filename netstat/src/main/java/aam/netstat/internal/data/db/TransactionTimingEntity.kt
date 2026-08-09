@@ -26,7 +26,7 @@ enum class ConnectionPhase {
 @Entity(
     tableName = "transaction_timings",
     foreignKeys = [ForeignKey(
-        entity = TransactionEntity::class,
+        entity = EntryEntity::class,
         parentColumns = ["id"],
         childColumns = ["transactionId"],
         onDelete = ForeignKey.CASCADE,

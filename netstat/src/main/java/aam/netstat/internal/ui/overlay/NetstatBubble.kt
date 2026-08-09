@@ -1,7 +1,7 @@
 package aam.netstat.internal.ui.overlay
 
 import aam.netstat.api.Netstat
-import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.NetstatRuntime
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.StatusRed
 import androidx.compose.foundation.background
@@ -44,9 +44,12 @@ internal fun BoxScope.NetstatBubble(
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    val dao = remember { NetstatDelegateImpl.component.repository().dao }
-    val requestCount by dao.observeTransactionCount().collectAsState(initial = 0)
-    val errorCount by dao.observeErrorCount().collectAsState(initial = 0)
+    // Through the repository, not its DAO: the bubble lives in the host app's composition, where
+    // there is no ViewModel of ours to own this, but that is no reason to reach past the one
+    // gateway the rest of the library goes through.
+    val repository = remember { NetstatRuntime.repository() }
+    val requestCount by repository.observeTransactionCount().collectAsState(initial = 0)
+    val errorCount by repository.observeErrorCount().collectAsState(initial = 0)
     val hasErrors = errorCount > 0
 
     var offsetX by remember { mutableFloatStateOf(initialPosition?.x ?: Float.MAX_VALUE) }
@@ -118,7 +121,7 @@ internal fun BoxScope.NetstatBubble(
                     ),
                     modifier = Modifier.align(Alignment.Center).then(
                         Modifier.background(MaterialTheme.colorScheme.inverseSurface, shape = MaterialTheme.shapes.small)
-                    ).let { it },
+                    ),
                 )
             }
         }

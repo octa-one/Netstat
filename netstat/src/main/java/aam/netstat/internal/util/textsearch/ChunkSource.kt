@@ -1,5 +1,6 @@
 package aam.netstat.internal.util.textsearch
 
+import aam.netstat.internal.util.textsearch.ChunkSource.Companion.STEP
 import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
