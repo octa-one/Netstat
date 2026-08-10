@@ -4,9 +4,8 @@ import aam.netstat.internal.ui.common.NetstatMenu
 import aam.netstat.internal.ui.common.NetstatMenuDivider
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.NetstatPill
-import aam.netstat.internal.ui.theme.MonoFamily
+import aam.netstat.internal.ui.common.NetstatSearchBar
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.RolePalette
@@ -26,9 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Bookmarks
@@ -54,16 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -273,8 +262,8 @@ private fun MenuRowWithCount(text: String, count: Int, onClick: () -> Unit) {
 /**
  * The expanded search state of 1h/1k/2v: a 12dp-inset elevated card holding the query field and,
  * while focused and empty, the strip of past searches. It is what the bottom-right
- * [aam.netstat.internal.ui.common.NetstatSearchFab] of 1b/2p/2q/3i opens into, so it composes only
- * while search is open and takes focus on the way in.
+ * search layer of 1b/2p/2q/3i opens into, so it composes only while search is open and takes focus
+ * on the way in.
  *
  * Free text only. Saved filters used to sit in this strip too, and a card that both searched and
  * silently swapped the filter behind the list was two controls wearing one costume — they live in
@@ -292,61 +281,20 @@ internal fun ListSearchCard(
     onFocusChanged: (Boolean) -> Unit,
     onPickRecent: (String) -> Unit,
     onClearRecents: () -> Unit,
+    focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val showSuggestions = focused && query.isEmpty() && recents.isNotEmpty()
-    // The card is only composed while search is open, so this focuses the field the FAB just opened.
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(12.dp)
-            .shadow(12.dp, NetstatShapes.Floating)
-            .clip(NetstatShapes.Floating)
-            .background(NetstatColors.Screen),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = NetstatColors.TextTertiary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(9.dp))
-            if (focused && query.isEmpty()) {
-                // The accent caret bar of 1k's focused-empty state.
-                Box(Modifier.width(2.dp).height(20.dp).background(NetstatColors.Accent))
-                Spacer(Modifier.width(9.dp))
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontFamily = MonoFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    color = NetstatColors.TextPrimary,
-                ),
-                cursorBrush = SolidColor(NetstatColors.Accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmit(query) }),
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { onFocusChanged(it.isFocused) },
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) Text("Search requests", style = NetstatType.Hint)
-                        inner()
-                    }
-                },
-            )
+    NetstatSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        placeholder = "Search requests",
+        onClose = onClose,
+        focusRequester = focusRequester,
+        modifier = modifier,
+        onSubmit = onSubmit,
+        onFocusChanged = onFocusChanged,
+        trailing = {
             // 1h puts the result count between the query and the close button; 1k, with nothing
             // typed yet, shows the button alone.
             if (query.isNotEmpty()) {
@@ -355,28 +303,15 @@ internal fun ListSearchCard(
                     Text(it.toString(), style = NetstatType.Meta.copy(fontSize = 12.sp))
                 }
             }
-            Spacer(Modifier.width(4.dp))
-            Box(
-                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Close search",
-                    tint = NetstatColors.TextSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-        }
-
-        if (showSuggestions) {
-            RecentSearchStrip(
+        },
+        footer = {
+            if (showSuggestions) RecentSearchStrip(
                 recents = recents,
                 onPickRecent = onPickRecent,
                 onClearRecents = onClearRecents,
             )
-        }
-    }
+        },
+    )
 }
 
 /**
@@ -492,6 +427,8 @@ private fun ListStatHeaderPreview() {
 @Composable
 private fun ListSearchCardPreview() {
     NetstatTheme {
+        val firstFocusRequester = remember { FocusRequester() }
+        val secondFocusRequester = remember { FocusRequester() }
         Column(Modifier.background(NetstatColors.Screen)) {
             ListSearchCard(
                 query = "user",
@@ -504,6 +441,7 @@ private fun ListSearchCardPreview() {
                 onFocusChanged = {},
                 onPickRecent = {},
                 onClearRecents = {},
+                focusRequester = firstFocusRequester,
             )
             ListSearchCard(
                 query = "",
@@ -516,6 +454,7 @@ private fun ListSearchCardPreview() {
                 onFocusChanged = {},
                 onPickRecent = {},
                 onClearRecents = {},
+                focusRequester = secondFocusRequester,
             )
         }
     }

@@ -6,7 +6,7 @@ import aam.netstat.internal.data.db.TransactionKind
 import aam.netstat.internal.di.transactionListFactory
 import aam.netstat.internal.ui.common.LocalNetstatSnackbar
 import aam.netstat.internal.ui.common.NetstatContentInsetsNoTopBar
-import aam.netstat.internal.ui.common.NetstatSearchFab
+import aam.netstat.internal.ui.common.NetstatSearchLayer
 import aam.netstat.internal.ui.common.NetstatSnackbarHost
 import aam.netstat.internal.ui.common.aboveSystemBottom
 import aam.netstat.internal.ui.common.formatDuration
@@ -305,10 +305,15 @@ internal fun TransactionListScreen(
                 }
             }
 
-            // 1b: search is a bottom-right FAB that expands into the 1h / 1k card. Both float over
-            // the list rather than shrinking it, so the results stay visible behind the card.
+            // 1b: one search surface grows from a bottom-right FAB into the 1h / 1k card. It floats
+            // over the list rather than shrinking it, so the results stay visible behind the card.
             if (!isEmptySetup) {
-                if (searchOpen) {
+                NetstatSearchLayer(
+                    expanded = searchOpen,
+                    onExpand = { viewModel.openSearch() },
+                    contentDescription = "Search requests",
+                    modifier = Modifier.align(Alignment.BottomCenter).aboveSystemBottom(),
+                ) { focusRequester ->
                     ListSearchCard(
                         query = searchText,
                         resultCount = resultCount,
@@ -326,18 +331,7 @@ internal fun TransactionListScreen(
                             viewModel.recordSearch(query)
                         },
                         onClearRecents = { viewModel.clearSearchHistory() },
-                        // The card carries the keyboard inset itself now: lifting the whole Box
-                        // for it would have shortened the feed instead of letting it run behind.
-                        modifier = Modifier.align(Alignment.BottomCenter).aboveSystemBottom(),
-                    )
-                } else {
-                    NetstatSearchFab(
-                        onClick = { viewModel.openSearch() },
-                        contentDescription = "Search requests",
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .aboveSystemBottom()
-                            .padding(end = 16.dp, bottom = 20.dp),
+                        focusRequester = focusRequester,
                     )
                 }
             }

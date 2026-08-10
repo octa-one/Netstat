@@ -110,7 +110,7 @@ internal fun MoreFiltersSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(56.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(NetstatColors.Accent)
                     .clickable { onApply(f) },

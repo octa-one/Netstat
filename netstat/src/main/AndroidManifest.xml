@@ -6,7 +6,8 @@
             android:name=".internal.ui.NetstatActivity"
             android:exported="false"
             android:taskAffinity="aam.netstat.ui"
-            android:label="Netstat" />
+            android:label="Netstat"
+            android:windowSoftInputMode="adjustResize" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -14,8 +14,10 @@ import aam.netstat.internal.ui.common.HeadersCard
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.NetstatOverflowAction
-import aam.netstat.internal.ui.common.NetstatSearchFab
+import aam.netstat.internal.ui.common.NetstatSearchBar
+import aam.netstat.internal.ui.common.NetstatSearchLayer
 import aam.netstat.internal.ui.common.NoticeTone
+import aam.netstat.internal.ui.common.SearchIconButton
 import aam.netstat.internal.ui.common.TogglePill
 import aam.netstat.internal.ui.common.aboveSystemBottom
 import aam.netstat.internal.ui.common.formatDuration
@@ -51,16 +53,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Icon
@@ -79,18 +77,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -416,30 +408,28 @@ internal fun BodyDetailScreen(
                 },
             )
 
-            if (searchActive) {
-                BodySearchBar(
-                    query = state.query,
-                    onQueryChange = { state.updateQuery(it) },
-                    matchCount = state.matchCount,
-                    currentMatchIndex = state.currentMatchIndex,
-                    options = state.options,
-                    onOptionsChange = { state.updateOptions(it) },
-                    onPrev = { state.previousMatch() },
-                    onNext = { state.nextMatch() },
-                    onClose = { state.closeSearch() },
-                    // The bar auto-focuses, so without this the keyboard it raises would cover the
-                    // field, the match counter and the prev/next buttons it just opened.
-                    modifier = Modifier.align(Alignment.BottomCenter).aboveSystemBottom().padding(12.dp),
-                )
-            } else if (canSearch) {
-                NetstatSearchFab(
-                    onClick = { state.openSearch() },
+            if (canSearch) {
+                // One surface floats over the code area rather than shrinking it. The layer carries
+                // the keyboard inset so the bar it opens remains above the IME.
+                NetstatSearchLayer(
+                    expanded = searchActive,
+                    onExpand = { state.openSearch() },
                     contentDescription = "Search body",
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .aboveSystemBottom()
-                        .padding(end = 16.dp, bottom = 20.dp),
-                )
+                    modifier = Modifier.align(Alignment.BottomCenter).aboveSystemBottom(),
+                ) { focusRequester ->
+                    BodySearchBar(
+                        query = state.query,
+                        onQueryChange = { state.updateQuery(it) },
+                        matchCount = state.matchCount,
+                        currentMatchIndex = state.currentMatchIndex,
+                        options = state.options,
+                        onOptionsChange = { state.updateOptions(it) },
+                        onPrev = { state.previousMatch() },
+                        onNext = { state.nextMatch() },
+                        onClose = { state.closeSearch() },
+                        focusRequester = focusRequester,
+                    )
+                }
             }
         }
     }
@@ -461,63 +451,39 @@ private fun BodySearchBar(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
+    focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(12.dp, NetstatShapes.Floating)
-            .background(NetstatColors.Screen),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = NetstatColors.TextTertiary,
-                modifier = Modifier.size(18.dp),
-            )
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) Text("Find in body", style = NetstatType.Hint)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = NetstatType.Value.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    cursorBrush = SolidColor(NetstatColors.Accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onNext() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                )
-            }
+    NetstatSearchBar(
+        query = query,
+        onQueryChange = onQueryChange,
+        placeholder = "Find in body",
+        onClose = onClose,
+        focusRequester = focusRequester,
+        modifier = modifier,
+        onSubmit = { onNext() },
+        trailing = {
             Text(
                 text = "${if (matchCount == 0) 0 else currentMatchIndex + 1}/$matchCount",
                 style = NetstatType.Meta,
             )
-            CircleNavButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev)
-            CircleNavButton(Icons.Default.KeyboardArrowDown, "Next match", onNext)
-            CircleNavButton(Icons.Default.Close, "Close search", onClose, size = 36.dp, iconSize = 19.dp)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
+            Spacer(Modifier.width(4.dp))
+            SearchIconButton(Icons.Default.KeyboardArrowUp, "Previous match", onPrev)
+            SearchIconButton(Icons.Default.KeyboardArrowDown, "Next match", onNext)
+        },
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
             TogglePill(text = "Aa", active = options.caseSensitive, onClick = { onOptionsChange(options.copy(caseSensitive = !options.caseSensitive)) }, height = 34.dp, fontSize = 12.sp, showCheck = true)
             TogglePill(text = ".*", active = options.regex, onClick = { onOptionsChange(options.copy(regex = !options.regex)) }, height = 34.dp, fontSize = 12.sp, showCheck = true)
             Spacer(Modifier.weight(1f))
             Text(options.modeLabel, style = NetstatType.Caption)
-        }
-    }
+            }
+        },
+    )
 }
 
 /**
@@ -655,22 +621,6 @@ private fun ViewToggleRow(
     }
 }
 
-@Composable
-private fun CircleNavButton(
-    icon: ImageVector,
-    description: String,
-    onClick: () -> Unit,
-    size: androidx.compose.ui.unit.Dp = 34.dp,
-    iconSize: androidx.compose.ui.unit.Dp = 17.dp,
-) {
-    Box(
-        modifier = Modifier.size(size).clip(CircleShape).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = description, tint = NetstatColors.TextSecondary, modifier = Modifier.size(iconSize))
-    }
-}
-
 /** Views whose content is text the wrap toggle can reflow (2b/2c/2d hide the button). */
 private fun BodyView.supportsWrap(): Boolean =
     label == RAW_LABEL || label == TEXT_LABEL || renderer?.supportsWrap == true
@@ -758,6 +708,8 @@ private fun ViewToggleRowPreview() {
 @Composable
 private fun BodySearchBarPreview() {
     NetstatTheme {
+        val firstFocusRequester = remember { FocusRequester() }
+        val secondFocusRequester = remember { FocusRequester() }
         Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(12.dp)) {
             BodySearchBar(
                 query = "name",
@@ -769,6 +721,7 @@ private fun BodySearchBarPreview() {
                 onPrev = {},
                 onNext = {},
                 onClose = {},
+                focusRequester = firstFocusRequester,
             )
             BodySearchBar(
                 query = "\"name\":\\s",
@@ -780,8 +733,8 @@ private fun BodySearchBarPreview() {
                 onPrev = {},
                 onNext = {},
                 onClose = {},
+                focusRequester = secondFocusRequester,
             )
         }
     }
 }
-
