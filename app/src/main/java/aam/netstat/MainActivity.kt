@@ -25,13 +25,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.blackholeSink
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -54,7 +56,20 @@ private val client by lazy(LazyThreadSafetyMode.NONE) {
     NetstatOkHttp.configure(OkHttpClient.Builder()).build()
 }
 
-private val NoopHandler = CoroutineExceptionHandler { _, _ -> }
+/**
+ * Runs one demo call off the main thread. A failed call is the point of half these buttons, so the
+ * exception is swallowed *inside* the coroutine: a `CoroutineExceptionHandler` on a child of
+ * `rememberCoroutineScope()` is never consulted — the failure cancels the composition's scope
+ * instead, and the whole demo stops drawing frames without crashing.
+ */
+private fun CoroutineScope.fire(block: () -> Unit) {
+    launch(Dispatchers.IO) { runCatching(block) }
+}
+
+/** Reads the body to its end, as a real client would, without keeping it. */
+private fun Response.consume() {
+    use { it.body.source().readAll(blackholeSink()) }
+}
 
 @Composable
 private fun DemoScreen(modifier: Modifier = Modifier) {
@@ -72,51 +87,61 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(8.dp))
 
         DemoButton("GET /posts (JSON)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 client.newCall(
                     Request.Builder().url("https://jsonplaceholder.typicode.com/posts").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("GET with 40 headers") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 val builder = Request.Builder().url("https://jsonplaceholder.typicode.com/posts/1")
                 repeat(40) { i -> builder.addHeader("x-demo-header-$i", "value-$i") }
-                client.newCall(builder.build()).execute().close()
+                client.newCall(builder.build()).execute().consume()
+            }
+        }
+
+        // Netstat keeps what the app reads. This one closes the response unread, which the body
+        // screen reports as such rather than as an empty 200.
+        DemoButton("GET, body ignored by the app") {
+            scope.fire {
+                client.newCall(
+                    Request.Builder().url("https://jsonplaceholder.typicode.com/comments?postId=1").build()
+                ).execute().close()
             }
         }
 
         DemoButton("GET /posts/1 (single)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.withTags("api-v1", "single") {
                     client.newCall(
                         Request.Builder().url("https://jsonplaceholder.typicode.com/posts/1").build()
-                    ).execute().close()
+                    ).execute().consume()
                 }
             }
         }
 
         DemoButton("GET large json") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.withTags("large") {
                     client.newCall(
                         Request.Builder().url("https://raw.githubusercontent.com/json-iterator/test-data/refs/heads/master/large-file.json").build()
-                    ).execute().close()
+                    ).execute().consume()
                 }
             }
         }
 
         DemoButton("GET xml") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 client.newCall(
                     Request.Builder().url("https://gist.githubusercontent.com/ccontavalli/1291615/raw/5b44c8150f8cc181b7c51d498d470d2639ec8ea9/test.xsl").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("POST /posts (create)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.tag("write")
                 val body = """{"title":"foo","body":"bar","userId":1}"""
                     .toRequestBody("application/json".toMediaType())
@@ -125,81 +150,83 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
                         .url("https://jsonplaceholder.typicode.com/posts")
                         .post(body)
                         .build()
-                ).execute().close()
+                ).execute().consume()
                 Netstat.clearTags()
             }
         }
 
         DemoButton("GET /photos (image URLs)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 client.newCall(
                     Request.Builder().url("https://jsonplaceholder.typicode.com/photos?_limit=5").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("GET /404 (error)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.tag("error-test")
                 client.newCall(
                     Request.Builder().url("https://jsonplaceholder.typicode.com/nonexistent").build()
-                ).execute().close()
+                ).execute().consume()
                 Netstat.clearTags()
             }
         }
 
         DemoButton("GET image (PNG)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 client.newCall(
                     Request.Builder().url("https://via.placeholder.com/150").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("DNS failure (UnknownHost)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 client.newCall(
                     Request.Builder().url("https://thisdomaindoesnotexist12345.invalid/test").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("Connection timeout") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 val timeoutClient = NetstatOkHttp.configure(OkHttpClient.Builder())
                     .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
                     .build()
                 timeoutClient.newCall(
                     Request.Builder().url("https://10.255.255.1/timeout").build()
-                ).execute().close()
+                ).execute().consume()
             }
         }
 
         DemoButton("GraphQL query (countries)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.withTags("graphql") {
-                    client.newCall(graphQlRequest(COUNTRIES_QUERY, """{"code":"BR"}""")).execute().close()
+                    client.newCall(graphQlRequest(COUNTRIES_QUERY, """{"code":"BR"}""")).execute().consume()
                 }
             }
         }
 
         // The point of the GraphQL screens: the transport succeeded and the operation did not.
         DemoButton("GraphQL with errors") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.withTags("graphql") {
-                    client.newCall(graphQlRequest(BROKEN_QUERY, "{}")).execute().close()
+                    client.newCall(graphQlRequest(BROKEN_QUERY, "{}")).execute().consume()
                 }
             }
         }
 
-        // A real, endless server-sent-events feed. Read for a few seconds so the row goes LIVE and
-        // then ENDED, which is the whole lifecycle the stream screens show.
-        DemoButton("SSE stream (Wikimedia, 8s)") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
-                Netstat.withTags("sse") {
+        // An endless server-sent-events feed: one request, pending for as long as the app reads it,
+        // with everything it read as its body.
+        DemoButton("Long response (event stream, 8s)") {
+            scope.fire {
+                Netstat.withTags("stream") {
                     client.newCall(
                         Request.Builder()
                             .url("https://stream.wikimedia.org/v2/stream/recentchange")
+                            // Wikimedia answers 403 to generic client User-Agents.
+                            .header("User-Agent", "NetstatDemo/1.0 (Android network inspector demo)")
                             .build()
                     ).execute().use { response ->
                         val source = response.body.source()
@@ -213,13 +240,9 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
         }
 
         DemoButton("WebSocket echo") {
-            scope.launch(Dispatchers.IO + NoopHandler) {
+            scope.fire {
                 Netstat.tag("websocket")
                 val wsListener = object : okhttp3.WebSocketListener() {
-                    override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
-                        webSocket.send("Hello from Netstat!")
-                        webSocket.send("{\"type\":\"test\",\"data\":\"hello\"}")
-                    }
                     override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
                         // Echo received
                     }
@@ -231,11 +254,31 @@ private fun DemoScreen(modifier: Modifier = Modifier) {
                     Request.Builder().url("wss://echo.websocket.org").build(),
                     wsListener,
                 )
+                // OkHttp queues these until the socket opens. A send from inside the listener's
+                // callbacks would be recorded too: they are handed the same recording socket.
+                ws.send("Hello from Netstat!")
+                ws.send("{\"type\":\"test\",\"data\":\"hello\"}")
                 // Close after a delay
                 Thread.sleep(2000)
                 ws.close(1000, "Done")
                 Netstat.clearTags()
             }
+        }
+
+        DemoButton("STOMP over WebSocket (via webSocketFactory)") {
+            scope.fire { simulateStompSession(client) }
+        }
+
+        DemoButton("graphql-ws subscriptions (simulated)") {
+            scope.fire { simulateGraphQlWsSession() }
+        }
+
+        DemoButton("MQTT session (simulated)") {
+            scope.fire { simulateMqttSession(source = "main process") }
+        }
+
+        DemoButton("MQTT session in the :svc process") {
+            context.startService(android.content.Intent(context, MqttDemoService::class.java))
         }
 
         Spacer(Modifier.height(16.dp))

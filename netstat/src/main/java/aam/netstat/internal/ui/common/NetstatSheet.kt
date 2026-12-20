@@ -1,19 +1,17 @@
 package aam.netstat.internal.ui.common
 
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
+import aam.netstat.internal.ui.theme.RoleColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,8 +50,9 @@ internal fun NetstatSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = NetstatColors.Screen,
+        containerColor = NetstatColors.SurfaceHigh,
         modifier = modifier,
+        contentWindowInsets = SheetWindowInsets,
         dragHandle = {
             Box(
                 Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
@@ -66,14 +65,7 @@ internal fun NetstatSheet(
         },
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                // A sheet is a bounded surface, so unlike a screen it pads rather than draws
-                // under: its footer is the thing being reached for. Same for the keyboard, which
-                // the filters / presets sheets raise over their own text fields.
-                .imePadding()
-                .padding(bottom = sheetBottomSpacing())
-                .then(if (fillHeight) Modifier.fillMaxHeight(0.92f) else Modifier),
+            modifier = Modifier.fillMaxWidth().sheetContent(fill = fillHeight),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -82,14 +74,7 @@ internal fun NetstatSheet(
                 Text(title, style = NetstatType.Wordmark.copy(fontSize = 21.sp))
                 if (badge != null) {
                     Spacer(Modifier.width(9.dp))
-                    Text(
-                        badge,
-                        style = NetstatType.Badge.copy(color = NetstatColors.OnAccentContainer),
-                        modifier = Modifier
-                            .clip(NetstatShapes.Chip)
-                            .background(NetstatColors.AccentContainer)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                    Pill(badge, RoleColors(NetstatColors.OnAccentContainer, NetstatColors.AccentContainer))
                 }
                 Spacer(Modifier.weight(1f))
                 titleAction?.invoke()
@@ -98,7 +83,8 @@ internal fun NetstatSheet(
             body()
 
             if (footer != null) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.SheetDivider))
+                // Full-bleed: this bounds the sheet's footer, it does not separate two rows.
+                CardHeaderDivider(color = NetstatColors.SheetDivider)
                 Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 22.dp)) {
                     footer()
                 }
@@ -127,18 +113,11 @@ private fun NetstatSheetHeaderPreview() {
             ) {
                 Text("Filters", style = NetstatType.Wordmark.copy(fontSize = 21.sp))
                 Spacer(Modifier.width(9.dp))
-                Text(
-                    "3",
-                    style = NetstatType.Badge.copy(color = NetstatColors.OnAccentContainer),
-                    modifier = Modifier
-                        .clip(NetstatShapes.Chip)
-                        .background(NetstatColors.AccentContainer)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
+                Pill("3", RoleColors(NetstatColors.OnAccentContainer, NetstatColors.AccentContainer))
                 Spacer(Modifier.weight(1f))
                 Text("Clear all", style = NetstatType.CardTitle.copy(fontSize = 13.5.sp, color = NetstatColors.Accent))
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.SheetDivider))
+            CardHeaderDivider(color = NetstatColors.SheetDivider)
         }
     }
 }

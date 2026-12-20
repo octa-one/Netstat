@@ -8,7 +8,6 @@ import aam.netstat.okhttp.NetstatOkHttp.newWebSocket
 import aam.netstat.okhttp.internal.NetstatErrorInterceptor
 import aam.netstat.okhttp.internal.NetstatEventListener
 import aam.netstat.okhttp.internal.NetstatInterceptor
-import aam.netstat.okhttp.internal.NetstatWebSocket
 import aam.netstat.okhttp.internal.NetstatWebSocketListener
 
 /**
@@ -23,7 +22,7 @@ import aam.netstat.okhttp.internal.NetstatWebSocketListener
  * screen shows no pinning card at all rather than claiming the host is unpinned. [newWebSocket]
  * has the client and reads the pinner itself.
  */
-object NetstatOkHttp {
+public object NetstatOkHttp {
 
     /**
      * Returns a network interceptor that captures requests with full TLS/certificate info.
@@ -35,7 +34,7 @@ object NetstatOkHttp {
      * @param certificatePinner the pinner set on the same client, to record pinning state.
      */
     @JvmOverloads
-    fun interceptor(certificatePinner: okhttp3.CertificatePinner? = null): okhttp3.Interceptor {
+    public fun interceptor(certificatePinner: okhttp3.CertificatePinner? = null): okhttp3.Interceptor {
         checkInitialized()
         return networkInterceptor(certificatePinner)
     }
@@ -45,7 +44,7 @@ object NetstatOkHttp {
      * Add via [okhttp3.OkHttpClient.Builder.addInterceptor]. Usually wired by [configure].
      */
     @JvmOverloads
-    fun errorInterceptor(certificatePinner: okhttp3.CertificatePinner? = null): okhttp3.Interceptor {
+    public fun errorInterceptor(certificatePinner: okhttp3.CertificatePinner? = null): okhttp3.Interceptor {
         checkInitialized()
         return errorInterceptorFor(networkInterceptor(certificatePinner))
     }
@@ -56,12 +55,19 @@ object NetstatOkHttp {
      * - An application interceptor to capture connection errors (DNS, timeout, etc.)
      * - A network interceptor to capture successful responses with TLS/certificate info
      *
+     * An event listener factory set on the builder *after* this call replaces Netstat's: requests are
+     * still recorded, but without phase timings, and `Netstat.tag` / `withTags` then reach only
+     * calls run with `execute()`, not `enqueue()`.
+     *
+     * A request body is captured by writing it once more ahead of the send, so one that is one-shot,
+     * duplex or of unknown length is left out of the capture rather than used up.
+     *
      * @param certificatePinner the pinner set on the same builder. Pass it to record which pins
      *   covered a host and whether the presented chain matched; omit it and pinning stays
      *   unrecorded (never reported as "not configured").
      */
     @JvmOverloads
-    fun configure(
+    public fun configure(
         builder: okhttp3.OkHttpClient.Builder,
         certificatePinner: okhttp3.CertificatePinner? = null,
     ): okhttp3.OkHttpClient.Builder {
@@ -81,7 +87,7 @@ object NetstatOkHttp {
      * callback on — a handshake that fails before then is not captured, and neither the ping
      * interval nor the pinning state is known. Use [newWebSocket] for the full lifecycle.
      */
-    fun wrapWebSocketListener(listener: okhttp3.WebSocketListener): okhttp3.WebSocketListener {
+    public fun wrapWebSocketListener(listener: okhttp3.WebSocketListener): okhttp3.WebSocketListener {
         checkInitialized()
         if (NetstatRuntime.isPaused) return listener
         return netstatListener(listener, certificatePinner = null)
@@ -94,7 +100,7 @@ object NetstatOkHttp {
      * handshake response, and ends as "closed" or "failed" — a socket that never reaches 101 is
      * recorded as a failure rather than dropped.
      */
-    fun newWebSocket(
+    public fun newWebSocket(
         client: okhttp3.OkHttpClient,
         request: okhttp3.Request,
         listener: okhttp3.WebSocketListener,
@@ -104,10 +110,30 @@ object NetstatOkHttp {
         val netstatListener = netstatListener(
             listener,
             certificatePinner = client.certificatePinner,
+            recordsSends = true,
         )
         netstatListener.onConnect(request)
-        val webSocket = client.newWebSocket(request, netstatListener)
-        return NetstatWebSocket(webSocket, netstatListener)
+        return netstatListener.adopt(client.newWebSocket(request, netstatListener))
+    }
+
+    /**
+     * A [okhttp3.WebSocket.Factory] over [client] whose sockets are recorded as [newWebSocket]
+     * records them — for a library that opens its own sockets through a `WebSocket.Factory` it is
+     * handed. Pass this where such a library takes the factory, and its connections appear like the
+     * app's own; name their messages with
+     * `NetstatConfig.messageLabelers`.
+     *
+     * Capture is decided per socket, when the library opens it: one opened while capture is paused
+     * goes straight to [client].
+     */
+    public fun webSocketFactory(client: okhttp3.OkHttpClient): okhttp3.WebSocket.Factory {
+        checkInitialized()
+        return object : okhttp3.WebSocket.Factory {
+            override fun newWebSocket(
+                request: okhttp3.Request,
+                listener: okhttp3.WebSocketListener,
+            ): okhttp3.WebSocket = this@NetstatOkHttp.newWebSocket(client, request, listener)
+        }
     }
 
     private fun networkInterceptor(certificatePinner: okhttp3.CertificatePinner?): NetstatInterceptor =
@@ -133,14 +159,15 @@ object NetstatOkHttp {
     private fun netstatListener(
         delegate: okhttp3.WebSocketListener,
         certificatePinner: okhttp3.CertificatePinner?,
+        recordsSends: Boolean = false,
     ): NetstatWebSocketListener =
         NetstatWebSocketListener(
             NetstatRuntime.repository(),
-            NetstatRuntime.bodyStorage(),
             NetstatRuntime.ioScope(),
             delegate,
             NetstatRuntime.currentTags(),
             certificatePinner,
+            recordsSends,
         )
 
     private fun checkInitialized() {

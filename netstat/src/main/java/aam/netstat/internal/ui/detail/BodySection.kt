@@ -1,9 +1,7 @@
 package aam.netstat.internal.ui.detail
 
 import aam.netstat.api.RenderParams
-import aam.netstat.internal.ui.detail.json.JsonDocumentState
 import aam.netstat.internal.ui.detail.json.JsonViewer
-import aam.netstat.internal.ui.detail.json.rememberJsonDocumentState
 import aam.netstat.internal.ui.detail.renderers.BodyView
 import aam.netstat.internal.ui.detail.renderers.ByteArrayHexSource
 import aam.netstat.internal.ui.detail.renderers.FileHexSource
@@ -17,8 +15,6 @@ import aam.netstat.internal.ui.detail.renderers.ImageBody
 import aam.netstat.internal.ui.detail.renderers.ImageRenderer
 import aam.netstat.internal.ui.detail.renderers.JsonRenderer
 import aam.netstat.internal.ui.detail.renderers.RAW_LABEL
-import aam.netstat.internal.ui.detail.renderers.StreamBody
-import aam.netstat.internal.ui.detail.renderers.StreamRenderer
 import aam.netstat.internal.ui.detail.renderers.XmlBody
 import aam.netstat.internal.ui.detail.renderers.XmlRenderer
 import aam.netstat.internal.ui.detail.renderers.decodeImage
@@ -29,7 +25,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,8 +52,8 @@ internal fun BodyView.supportsSearch(): Boolean =
  * The body card's code area: renders whichever [BodyView] the pill row selected.
  *
  * Every question the renderers ask — is the search on, what is it, which occurrence, do lines wrap
- * — is answered by [state], which lives in a ViewModel; [json] carries the parsed tree and its
- * folds for the JSON view. Nothing about how a body is being read is stored in this composition.
+ * — is answered by [state], and what the decoded views made of the body is in [documents]; both
+ * live in a ViewModel. Nothing about how a body is being read is stored in this composition.
  */
 @Composable
 internal fun BodySection(
@@ -66,18 +61,12 @@ internal fun BodySection(
     bytes: ByteArray?,
     file: File?,
     state: BodyViewState,
-    json: JsonDocumentState,
+    documents: BodyDocuments,
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     showLineFooter: Boolean = false,
     emptyTitle: String = "No body",
     emptyMessage: String? = null,
-    /**
-     * The body is still arriving — a `text/event-stream` response that has not closed. Only the
-     * stream view acts on it (caret, follow-the-tail); it is never inferred from the bytes, because
-     * a finished stream and a paused one look identical on disk.
-     */
-    streaming: Boolean = false,
 ) {
     if (bytes == null && file == null) {
         // Design 2x — see emptyBodyTitle / emptyBodyMessage for the captured-data wording.
@@ -85,75 +74,29 @@ internal fun BodySection(
         return
     }
 
-    val options = state.options
-    val currentMatchIndex = state.currentMatchIndex
-    val onMatchesChanged: (Int) -> Unit = state::reportMatches
     val params = remember(state.wrapLines, state.activeQuery) {
         RenderParams(lineBreak = state.wrapLines, searchQuery = state.activeQuery)
     }
 
     // Views without a search engine keep the counter honest instead of leaving a stale count.
-    LaunchedEffect(view.label, params.searchQuery, options) {
-        if (!view.supportsSearch()) onMatchesChanged(0)
+    LaunchedEffect(view.label, params.searchQuery, state.options) {
+        if (!view.supportsSearch()) state.reportMatches(0)
     }
 
     val renderer = view.renderer
     when {
-        renderer is JsonRenderer && bytes != null -> JsonViewer(
-            body = bytes,
-            state = state,
-            document = json,
-            modifier = modifier,
-            bottomInset = bottomInset,
-        )
-
-        renderer is XmlRenderer && bytes != null -> XmlBody(
-            body = bytes,
-            params = params,
-            modifier = modifier,
-            options = options,
-            currentMatchIndex = currentMatchIndex,
-            onMatchesChanged = onMatchesChanged,
-            bottomInset = bottomInset,
-        )
-
-        renderer is GraphQlRenderer && bytes != null -> GraphQlBody(
-            body = bytes,
-            params = params,
-            modifier = modifier,
-            options = options,
-            currentMatchIndex = currentMatchIndex,
-            onMatchesChanged = onMatchesChanged,
-            bottomInset = bottomInset,
-        )
-
-        renderer is StreamRenderer && bytes != null -> StreamBody(
-            body = bytes,
-            params = params,
-            modifier = modifier,
-            options = options,
-            onMatchesChanged = onMatchesChanged,
-            bottomInset = bottomInset,
-            streaming = streaming,
-        )
-
-        renderer is FormDataRenderer && bytes != null -> FormDataBody(
-            body = bytes,
-            params = params,
-            modifier = modifier,
-            options = options,
-            currentMatchIndex = currentMatchIndex,
-            onMatchesChanged = onMatchesChanged,
-            bottomInset = bottomInset,
-        )
+        renderer is JsonRenderer && bytes != null -> JsonViewer(bytes, state, documents, modifier, file, bottomInset)
+        renderer is XmlRenderer && bytes != null -> XmlBody(bytes, state, documents, modifier, bottomInset)
+        renderer is GraphQlRenderer && bytes != null -> GraphQlBody(bytes, state, documents, modifier, bottomInset)
+        renderer is FormDataRenderer && bytes != null -> FormDataBody(bytes, state, documents, modifier, bottomInset)
 
         // Images decode straight from the body file, so they are not bound by BODY_INLINE_LIMIT.
         renderer is ImageRenderer -> {
-            val image = remember(bytes, file) { decodeImage(bytes, file) }
-            ImageBody(image = image, modifier = modifier, bottomInset = bottomInset)
+            LaunchedEffect(bytes, file) { documents.image.load(bytes ?: file!!) { decodeImage(bytes, file) } }
+            documents.image.value?.let { ImageBody(it, modifier, bottomInset) } ?: BodyLoading(modifier)
         }
 
-        view.label == HEX_LABEL -> CodeSurface(modifier) {
+        view.label == HEX_LABEL -> CodeSurface(modifier, scrolls = true) {
             val source = remember(bytes, file) {
                 if (bytes != null) ByteArrayHexSource(bytes) else FileHexSource(file!!)
             }
@@ -179,19 +122,7 @@ internal fun BodySection(
         )
 
         // No file on disk (previews, evicted body): fall back to the in-memory text.
-        bytes != null -> CodeSurface(modifier) {
-            val text = remember(bytes) { String(bytes, Charsets.UTF_8) }
-            LaunchedEffect(text, params.searchQuery, options) {
-                onMatchesChanged(searchCount(text, params.searchQuery, options))
-            }
-            SelectionContainer {
-                Text(
-                    text = highlightSearch(text, params.searchQuery, options),
-                    style = NetstatType.Code,
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
-            }
-        }
+        bytes != null -> PlainTextBody(bytes, state, modifier, bottomInset)
 
         else -> BodyPlaceholder("Body file not found", modifier)
     }
@@ -199,7 +130,7 @@ internal fun BodySection(
 
 @Composable
 private fun BodyPlaceholder(text: String, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize().background(NetstatColors.Screen)) {
+    Box(modifier = modifier.fillMaxSize().background(NetstatColors.CodeSurface)) {
         Text(text, style = NetstatType.Body.copy(color = NetstatColors.TextMuted), modifier = Modifier.padding(16.dp))
     }
 }
@@ -215,7 +146,7 @@ private fun BodySectionNoBodyPreview() {
             bytes = null,
             file = null,
             state = rememberBodyViewState(),
-            json = rememberJsonDocumentState(),
+            documents = rememberBodyDocuments(),
         )
     }
 }
@@ -229,7 +160,7 @@ private fun BodySectionHexPreview() {
             bytes = "{\"data\":{\"users\":[{\"id\":8842}]}}".toByteArray(),
             file = null,
             state = rememberBodyViewState(),
-            json = rememberJsonDocumentState(),
+            documents = rememberBodyDocuments(),
         )
     }
 }
@@ -243,7 +174,7 @@ private fun BodySectionFormPreview() {
             bytes = "username=ada%40example.com&password=**&remember=true".toByteArray(),
             file = null,
             state = rememberBodyViewState(),
-            json = rememberJsonDocumentState(),
+            documents = rememberBodyDocuments(),
         )
     }
 }

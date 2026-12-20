@@ -35,13 +35,14 @@ internal interface TransactionDao {
     @Insert
     suspend fun insertTag(entity: TransactionTagEntity)
 
-    @Insert
+    /** Ignores tags already on the row: a transaction completed twice (a redirect) keeps one each. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTags(entities: List<TransactionTagEntity>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSearchContent(entity: TransactionSearchContent)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTiming(entity: TransactionTimingEntity)
 
     @Query("SELECT * FROM transaction_timings WHERE transactionId = :id")
@@ -50,7 +51,7 @@ internal interface TransactionDao {
     /**
      * The whole feed, unfiltered (design 1b).
      *
-     * One SELECT over one table. `COALESCE(e.parentId, e.id)` is what makes a frame or an event
+     * One SELECT over one table. `COALESCE(e.parentId, e.id)` is what makes a message
      * carry its connection's host, path and tags — so the filters, the search excerpt and the row's
      * own subtitle all read from the same place a transaction reads from, and `kind` likewise falls
      * back to the connection's, because a frame of a graphql-ws socket is GraphQL traffic even
@@ -100,12 +101,12 @@ internal interface TransactionDao {
     @Query(
         """
         SELECT bodyRef FROM http_requests WHERE bodyRef IS NOT NULL AND transactionId IN
-            (SELECT id FROM entries WHERE parentId IS NULL AND timestamp < :timestamp)
+            (SELECT id FROM entries WHERE $EXPIRED)
         UNION SELECT bodyRef FROM http_responses WHERE bodyRef IS NOT NULL AND transactionId IN
-            (SELECT id FROM entries WHERE parentId IS NULL AND timestamp < :timestamp)
+            (SELECT id FROM entries WHERE $EXPIRED)
         UNION SELECT bodyRef FROM entries WHERE bodyRef IS NOT NULL AND
-            (id IN (SELECT id FROM entries WHERE parentId IS NULL AND timestamp < :timestamp)
-             OR parentId IN (SELECT id FROM entries WHERE parentId IS NULL AND timestamp < :timestamp))
+            (id IN (SELECT id FROM entries WHERE $EXPIRED)
+             OR parentId IN (SELECT id FROM entries WHERE $EXPIRED))
         """
     )
     suspend fun getBodyRefsOlderThan(timestamp: Long): List<String>
@@ -121,7 +122,7 @@ internal interface TransactionDao {
     suspend fun getAllBodyRefs(): List<String>
 
     /** Sub-entries go with their connection through the cascade, so this only names the parents. */
-    @Query("DELETE FROM entries WHERE parentId IS NULL AND timestamp < :timestamp")
+    @Query("DELETE FROM entries WHERE $EXPIRED")
     suspend fun deleteOlderThan(timestamp: Long)
 
     @Query("SELECT COUNT(*) FROM entries WHERE parentId IS NULL")
@@ -139,6 +140,14 @@ internal interface TransactionDao {
     @Query("SELECT COUNT(*) FROM entries WHERE parentId IS NULL")
     fun observeTransactionCount(): Flow<Int>
 
+    /** Rises with every new row, messages included. One index lookup, however large the capture. */
+    @Query("SELECT COALESCE(MAX(id), 0) FROM entries")
+    fun observeNewestEntryId(): Flow<Long>
+
+    /** Rows of the filtered feed newer than an id: what arrived above a list scrolled away from its top. */
+    @RawQuery(observedEntities = [EntryEntity::class, HttpRequestEntity::class, HttpResponseEntity::class, TransactionTagEntity::class])
+    fun observeCount(query: SupportSQLiteQuery): Flow<Int>
+
     /**
      * Everything the list header counts, through the active filter, in one pass.
      *
@@ -150,12 +159,20 @@ internal interface TransactionDao {
     fun observeFeedStats(query: SupportSQLiteQuery): Flow<FeedStats>
 
     /**
-     * Which application protocols this capture has seen at all — the "GraphQL" / "SSE" chips only
-     * exist once there is something to filter to. Deliberately unfiltered: a chip that vanished
+     * Which application protocols this capture has seen at all — the "GraphQL" chip only
+     * exists once there is something to filter to. Deliberately unfiltered: a chip that vanished
      * because the *other* active filter excluded its traffic could never be used to get it back.
      */
     @Query("SELECT DISTINCT kind FROM entries WHERE kind IS NOT NULL")
     fun observeCapturedKinds(): Flow<List<String>>
+
+    /** Connection protocols captured — a chip each (`WebSocket`, `MQTT`), unfiltered for the same reason. */
+    @Query("SELECT DISTINCT protocol FROM entries WHERE type = '${EntryType.CONNECTION}' AND protocol IS NOT NULL ORDER BY protocol")
+    fun observeCapturedProtocols(): Flow<List<String>>
+
+    /** Every host captured, of requests and connections alike — the filters sheet's list, unfiltered too. */
+    @Query("SELECT DISTINCT host FROM http_requests WHERE host != '' ORDER BY host")
+    fun observeCapturedHosts(): Flow<List<String>>
 
     @Query(
         """
@@ -186,9 +203,10 @@ internal interface TransactionDao {
         UPDATE entries SET status = 'interrupted'
          WHERE parentId IS NULL AND status = 'in_progress'
            AND (sessionId IS NULL OR sessionId != :sessionId)
+           AND (process IS NULL OR process = :process OR process NOT IN (:running))
         """
     )
-    suspend fun markInterruptedTransactions(sessionId: Long): Int
+    suspend fun markInterruptedTransactions(sessionId: Long, process: String, running: List<String>): Int
 
     /**
      * Connections a dead run left open. Unlike a transaction these do get an end time, because one
@@ -205,49 +223,40 @@ internal interface TransactionDao {
                    timestamp)
          WHERE parentId IS NULL AND status IN ('connecting', 'open', 'closing')
            AND (sessionId IS NULL OR sessionId != :sessionId)
+           AND (process IS NULL OR process = :process OR process NOT IN (:running))
         """
     )
-    suspend fun markInterruptedConnections(sessionId: Long): Int
-
-    /**
-     * Streams a dead run left running. Their status says "complete" because the response headers
-     * did arrive; what never arrived is the rest of the body, so the row is marked interrupted and
-     * given the same last-event-we-saw end time. One that already failed keeps its failure.
-     */
-    @Query(
-        """
-        UPDATE entries
-           SET status = 'interrupted',
-               closedAt = COALESCE(
-                   (SELECT MAX(sub.timestamp) FROM entries sub WHERE sub.parentId = entries.id),
-                   timestamp)
-         WHERE parentId IS NULL AND kind = :sseKind AND closedAt IS NULL AND status != 'failed'
-           AND (sessionId IS NULL OR sessionId != :sessionId)
-        """
-    )
-    suspend fun markInterruptedStreams(sessionId: Long, sseKind: String): Int
+    suspend fun markInterruptedConnections(sessionId: Long, process: String, running: List<String>): Int
 
     @Query("UPDATE entries SET errorType = :errorType, errorMessage = :errorMessage WHERE id = :id")
     suspend fun updateError(id: Long, errorType: String?, errorMessage: String?)
 
-    @Query("UPDATE entries SET closedAt = :closedAt WHERE id = :id")
-    suspend fun updateClosedAt(id: Long, closedAt: Long?)
+    /** How a connection said it ended, for protocols whose close is not a frame of its own. */
+    @Query("UPDATE entries SET closeCode = :code, closeReason = :reason WHERE id = :id")
+    suspend fun updateCloseDetails(id: Long, code: Int?, reason: String?)
 
     /** Terminal transition of a connection: its final status and when it ended, in one write. */
     @Query("UPDATE entries SET status = :status, closedAt = :closedAt WHERE id = :id")
     suspend fun updateClosed(id: Long, status: String, closedAt: Long?)
 
-    @Query("UPDATE entries SET eventCount = :eventCount WHERE id = :id")
-    suspend fun updateEventCount(id: Long, eventCount: Int)
+    @Query("UPDATE entries SET droppedMessages = :count WHERE id = :id")
+    suspend fun updateDroppedMessages(id: Long, count: Int)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM entries WHERE id = :id)")
+    suspend fun exists(id: Long): Boolean
 
     @Query("UPDATE entries SET kind = :kind WHERE id = :id AND kind IS NULL")
     suspend fun setKindIfUnset(id: Long, kind: String)
 
     /**
-     * Bodies that were too large to index, across the capture. The search screen reports it rather
-     * than letting "no matches" stand for "no matches in what we looked at".
+     * Bodies too large to index, plus text messages too large to search ([OMITTED_SUB_ENTRY]),
+     * across the capture. The search screen reports it rather than letting "no matches" stand for
+     * "no matches in what we looked at".
      */
-    @Query("SELECT COALESCE(SUM(omittedBodies), 0) FROM transaction_search_content")
+    @Query(
+        "SELECT COALESCE((SELECT SUM(omittedBodies) FROM transaction_search_content), 0)" +
+            " + (SELECT COUNT(*) FROM entries WHERE $OMITTED_SUB_ENTRY)"
+    )
     fun observeOmittedBodies(): Flow<Int>
 
     @Query("SELECT DISTINCT tag FROM transaction_tags ORDER BY tag")
@@ -262,49 +271,112 @@ internal interface TransactionDao {
 
     // --- one connection's entries ---
 
-    @Query("SELECT * FROM entries WHERE parentId = :transactionId AND type = 'ws_frame' ORDER BY timestamp ASC")
-    fun getFrames(transactionId: Long): Flow<List<EntryEntity>>
+    /**
+     * A connection's newest message and newest close frame — everything the connection screens
+     * used to find by loading every message. Always one row; its fields are null for a connection
+     * with no messages and for any other row. "Newest" breaks ties by id, which
+     * follows the recorder's queue order.
+     *
+     * The newest message is one step back on the `(parentId, timestamp)` index. The close frame is
+     * not indexed: the lookup walks the socket's rows newest first until one carries a code, which on
+     * a live socket (none yet) is every row — still no payload read and no row built, the same order
+     * of cost as [getWebSocketStats]' scan.
+     */
+    @Query(
+        """
+        SELECT m.lastAt AS lastAt, cf.closeCode AS closeCode, cf.closeReason AS closeReason, cf.timestamp AS closeAt
+        FROM (
+            SELECT (
+                SELECT timestamp FROM entries
+                WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}'
+                ORDER BY timestamp DESC, id DESC LIMIT 1
+            ) AS lastAt
+        ) m
+        LEFT JOIN entries cf ON cf.id = (
+            SELECT id FROM entries
+            WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}' AND closeCode IS NOT NULL
+            ORDER BY timestamp DESC, id DESC LIMIT 1
+        )
+        """
+    )
+    fun getConnectionSummary(transactionId: Long): Flow<ConnectionMessageSummary>
 
-    @Query("SELECT * FROM entries WHERE id = :frameId")
-    fun getEntry(frameId: Long): Flow<EntryEntity?>
+    /**
+     * A connection's messages counted per [RATE_TICK_MS] slice, from [windowMs] before the earlier of
+     * its newest message and its `closedAt`. The chart's window ends at "now" (at or after the newest
+     * message) or at the close, so this always covers it, even for a row that recorded a message
+     * after its close — and it is bounded by the window, not by the socket's age or its message
+     * count. The `(parentId, timestamp)` index makes both bounds a range read.
+     */
+    @Query(
+        """
+        SELECT timestamp / $RATE_TICK_MS AS tick, COUNT(*) AS count FROM entries
+        WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}'
+          AND timestamp >= (
+              SELECT MIN(newest.ts, COALESCE(conn.closedAt, newest.ts))
+              FROM (
+                  SELECT timestamp AS ts FROM entries
+                  WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}'
+                  ORDER BY timestamp DESC LIMIT 1
+              ) newest, entries conn
+              WHERE conn.id = :transactionId
+          ) - :windowMs
+        GROUP BY tick ORDER BY tick
+        """
+    )
+    fun getMessageRate(transactionId: Long, windowMs: Long): Flow<List<RateTick>>
+
+    /** One message. Null for anything else. */
+    @Query(
+        """
+        SELECT * FROM entries
+        WHERE id = :messageId AND type = '${EntryType.MESSAGE}'
+        """
+    )
+    fun getMessage(messageId: Long): Flow<EntryEntity?>
 
     @Query(
         """
         SELECT status AS direction, COUNT(*) AS count, COALESCE(SUM(size), 0) AS totalSize
-        FROM entries WHERE parentId = :transactionId AND type = 'ws_frame'
+        FROM entries WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}'
         GROUP BY status
         """
     )
     fun getWebSocketStats(transactionId: Long): Flow<List<WebSocketDirectionStats>>
 
-    /** Distinct `event:` names of one stream, for the 3L "Event ▾" filter menu. */
+    /**
+     * Distinct labels of one connection's messages — the options of 3k's "Message ▾".
+     */
     @Query(
         """
-        SELECT DISTINCT eventName FROM entries
-        WHERE parentId = :transactionId AND type = 'sse_event' AND eventName IS NOT NULL
-        ORDER BY eventName
+        SELECT DISTINCT label FROM entries
+        WHERE parentId = :transactionId AND type = '${EntryType.MESSAGE}' AND label IS NOT NULL
+        ORDER BY label
         """
     )
-    fun getStreamEventNames(transactionId: Long): Flow<List<String>>
+    fun getMessageLabels(transactionId: Long): Flow<List<String>>
 
-    /** Distinct graphql-ws message types on one socket, for the 3k "Message ▾" filter menu. */
+    @Query("UPDATE http_requests SET headers = :headers WHERE transactionId = :id")
+    suspend fun updateRequestHeaders(id: Long, headers: String)
+
+    /** The oldest rows the storage limit may delete: top-level, and over. */
     @Query(
         """
-        SELECT DISTINCT gqlType FROM entries
-        WHERE parentId = :transactionId AND type = 'ws_frame' AND gqlType IS NOT NULL
-        ORDER BY gqlType
+        SELECT id FROM entries
+         WHERE parentId IS NULL
+           AND status NOT IN ('in_progress', 'connecting', 'open', 'closing')
+         ORDER BY timestamp ASC, id ASC LIMIT :limit
         """
     )
-    fun getSocketMessageTypes(transactionId: Long): Flow<List<String>>
-
-    /** Grows the recorded response size as a stream keeps arriving (design 3j's "4.2 KB"). */
-    @Query("UPDATE http_responses SET size = :size WHERE transactionId = :id")
-    suspend fun updateResponseSize(id: Long, size: Long)
+    suspend fun oldestFinished(limit: Int): List<Long>
 
     // --- batch queries for export ---
 
-    @Query("SELECT * FROM entries WHERE id IN (:ids) ORDER BY timestamp ASC")
+    @Query("SELECT * FROM entries WHERE id IN (:ids) ORDER BY timestamp ASC, id ASC")
     suspend fun getEntriesById(ids: List<Long>): List<EntryEntity>
+
+    @Query("SELECT id, timestamp FROM entries WHERE id IN (:ids)")
+    suspend fun getTimes(ids: List<Long>): List<EntryTime>
 
     @Query("SELECT * FROM http_requests WHERE transactionId IN (:ids)")
     suspend fun getHttpRequestsByTransactionIds(ids: List<Long>): List<HttpRequestEntity>
@@ -315,8 +387,22 @@ internal interface TransactionDao {
     @Query("SELECT * FROM transaction_tags WHERE transactionId IN (:ids)")
     suspend fun getTagsByTransactionIds(ids: List<Long>): List<TransactionTagEntity>
 
+    /** Every message of [ids], oldest first: what an export writes under each row. */
+    @Query(
+        "SELECT * FROM entries WHERE parentId IN (:ids) AND type = '${EntryType.MESSAGE}' ORDER BY timestamp ASC, id ASC"
+    )
+    suspend fun getMessagesByParentIds(ids: List<Long>): List<EntryEntity>
+
+    /** How many messages hang off [ids] — the export sheet's estimate checks it before a dry run. */
+    @Query("SELECT COUNT(*) FROM entries WHERE parentId IN (:ids) AND type = '${EntryType.MESSAGE}'")
+    suspend fun countMessages(ids: List<Long>): Int
+
+    /** The wire bytes of those messages, for the same check. */
+    @Query("SELECT COALESCE(SUM(size), 0) FROM entries WHERE parentId IN (:ids) AND type = '${EntryType.MESSAGE}'")
+    suspend fun messageBytes(ids: List<Long>): Long
+
     @RawQuery
-    suspend fun getFilteredTransactionIds(query: SupportSQLiteQuery): List<EntryEntity>
+    suspend fun rawIds(query: SupportSQLiteQuery): List<Long>
 
     @RawQuery
     suspend fun rawCount(query: SupportSQLiteQuery): Int
@@ -332,27 +418,42 @@ internal interface TransactionDao {
  */
 internal const val KIND_EXPR = "COALESCE(e.kind, p.kind)"
 
+/** A row's connection protocol, own or its connection's — a message is filtered with the socket it came over. */
+internal const val PROTOCOL_EXPR = "COALESCE(e.protocol, p.protocol)"
+
 /**
- * The closing frame's "14 frames · 2m 41s" chip (1b), measured over its connection's entries.
- *
- * Projected here rather than asked per row: it used to be a suspending lookup fired from the
- * feed's `produceState`, one round trip per close frame on screen, kept honest by a cache in the
- * ViewModel that had to be invalidated whenever anything was captured. A page holds thirty rows
- * and at most a handful of them close a connection, so the correlated subquery runs a handful of
- * times against `parentId`'s index — and the row arrives already knowing what it has to say.
+ * A socket's frame count, projected onto the one row that prints it — the socket's own
+ * ("7 frames · 2.1 s"). A page holds thirty rows and few of them are sockets, so the correlated
+ * subquery runs a handful of times against `parentId`'s index, and the row arrives knowing it.
+ * It used to be a suspending lookup per row, kept honest by a cache that every capture cleared.
  */
-private const val CLOSING_FRAME = "e.parentId IS NOT NULL AND e.subtype = 'close'"
-
 private const val CONNECTION_FRAMES_EXPR = """
-    CASE WHEN $CLOSING_FRAME
-        THEN (SELECT COUNT(*) FROM entries f WHERE f.parentId = e.parentId) END
+    CASE WHEN e.type = '${EntryType.CONNECTION}'
+        THEN (SELECT COUNT(*) FROM entries f WHERE f.parentId = e.id)
+    END
 """
 
-private const val CONNECTION_LIFETIME_EXPR = """
-    CASE WHEN $CLOSING_FRAME
-        THEN (SELECT COALESCE(MAX(f.timestamp) - MIN(f.timestamp), 0)
-              FROM entries f WHERE f.parentId = e.parentId) END
-"""
+/**
+ * A message whose stored preview is its whole text — the only ones the list's search reads, the
+ * way a body is indexed whole or not at all. Decided when the message was captured, where the
+ * protocol is known: a binary frame's preview is a `[binary, 12 B]` placeholder that would match
+ * "binary" everywhere, and a text message cut off at the preview would match on half of itself.
+ */
+internal const val SEARCHABLE_SUB_ENTRY = "(e.isText = 1 AND e.previewComplete = 1)"
+
+/**
+ * Top-level rows past the retention cutoff (`:timestamp`) that are no longer live. A live row is
+ * skipped however old it is: in a multi-process app another process may still be writing to it —
+ * a socket open for longer than the retention period — and deleting it
+ * would cascade its frames away underneath that writer. Once it ends it goes at the next launch.
+ */
+private const val EXPIRED =
+    "parentId IS NULL AND timestamp < :timestamp" +
+        " AND status NOT IN ('in_progress', 'connecting', 'open', 'closing')"
+
+/** The text messages [SEARCHABLE_SUB_ENTRY] leaves out because of their size — never binary ones. */
+private const val OMITTED_SUB_ENTRY =
+    "type = '${EntryType.MESSAGE}' AND isText = 1 AND previewComplete = 0"
 
 /**
  * The feed's projection, written once.
@@ -362,15 +463,16 @@ private const val CONNECTION_LIFETIME_EXPR = """
  */
 internal const val FEED_COLUMNS = """
     e.id, e.parentId, e.type, e.timestamp, e.status, e.errorType, e.errorMessage,
-    e.closedAt, $KIND_EXPR AS kind, e.eventCount,
+    e.closedAt, $KIND_EXPR AS kind, $PROTOCOL_EXPR AS protocol,
     e.subtype, e.preview, e.size, e.closeCode, e.closeReason,
-    e.gqlType, e.gqlOperationName, e.eventName, e.eventId,
+    e.label, e.name,
     req.method, req.url, req.host, req.path, req.size AS requestSize,
     req.gqlOperation AS opType, req.gqlOperationName AS opName, req.gqlPersisted,
     resp.statusCode, resp.size AS responseSize, resp.durationMs, resp.contentType,
+    COALESCE(resp.truncated, 0) AS responseTruncated, resp.fullSize AS responseFullSize,
     resp.gqlErrorCount, resp.gqlErrorCode,
+    CASE WHEN resp.statusCode >= 400 THEN substr(resp.bodyPreview, 1, 2048) END AS errorBody,
     $CONNECTION_FRAMES_EXPR AS connectionFrames,
-    $CONNECTION_LIFETIME_EXPR AS connectionLifetimeMs,
     GROUP_CONCAT(tt.tag) AS tags
 """
 
@@ -382,4 +484,7 @@ internal const val FEED_FROM = """
     LEFT JOIN transaction_tags tt ON tt.transactionId = COALESCE(e.parentId, e.id)
 """
 
-private const val FEED_QUERY = "SELECT $FEED_COLUMNS $FEED_FROM GROUP BY e.id ORDER BY e.timestamp DESC"
+private const val FEED_QUERY = "SELECT $FEED_COLUMNS $FEED_FROM GROUP BY e.id ORDER BY e.timestamp DESC, e.id DESC"
+
+/** An entry's place in time, without the entry. */
+internal class EntryTime(val id: Long, val timestamp: Long)

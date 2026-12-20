@@ -12,7 +12,7 @@ import androidx.room.PrimaryKey
  * Room's built-in enum converter.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-enum class ConnectionPhase {
+public enum class ConnectionPhase {
     DNS, TCP, TLS, REQUEST, TTFB, TRANSFER
 }
 

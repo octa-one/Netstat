@@ -32,7 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +43,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -73,8 +74,16 @@ internal fun NetstatSearchLayer(
     )
     val progress by progressState
     val focusRequester = remember { FocusRequester() }
+    // Focus follows the user opening the card, not the card being open: a screen that comes back
+    // with search already up — Back from a detail screen, a rotation — must not raise the keyboard
+    // over the results the user was reading. So only a closed → open change seen here takes focus.
+    // A plain remember on purpose: focus is momentary chrome, and a fresh composition is "not
+    // opened here" by definition.
+    var lastExpanded by remember { mutableStateOf(expanded) }
     LaunchedEffect(expanded) {
-        if (expanded) {
+        val opened = expanded && !lastExpanded
+        lastExpanded = expanded
+        if (opened) {
             snapshotFlow { progressState.value }.first { it == 1f }
             focusRequester.requestFocus()
         }
@@ -102,7 +111,7 @@ private fun SearchMorph(
         Icon(
             Icons.Default.Search,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = NetstatColors.OnAccentFill,
             modifier = Modifier.size(24.dp).graphicsLayer { alpha = 1f - progress },
         )
     }
@@ -115,13 +124,13 @@ private fun SearchMorph(
         contents = listOf(icon, barOrNothing),
         modifier = Modifier
             .padding(
-                start = CardInset,
-                end = lerpDp(FabEndInset, CardInset, progress),
+                start = SearchCardInset,
+                end = lerpDp(FabEndInset, SearchCardInset, progress),
                 bottom = FabBottomInset,
             )
             .shadow(lerpDp(6.dp, 12.dp, progress), NetstatShapes.Floating)
             .clip(NetstatShapes.Floating)
-            .background(lerpColor(NetstatColors.Accent, NetstatColors.Screen, progress))
+            .background(lerpColor(NetstatColors.AccentFill, NetstatColors.Screen, progress))
             .then(if (progress == 0f) Modifier.clickable(onClick = onExpand) else Modifier),
     ) { measurables, constraints ->
         val fabPx = FabSize.roundToPx()
@@ -218,7 +227,7 @@ internal fun SearchIconButton(
 }
 
 private val FabSize = 56.dp
-private val CardInset = 12.dp
+private val SearchCardInset = 12.dp
 private val FabEndInset = 16.dp
 private val FabBottomInset = 20.dp
 

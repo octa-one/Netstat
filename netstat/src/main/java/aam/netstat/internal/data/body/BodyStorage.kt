@@ -6,25 +6,51 @@ import androidx.annotation.RestrictTo
 import okio.Buffer
 import okio.BufferedSink
 import okio.ForwardingSink
+import okio.GzipSource
 import okio.buffer
 import okio.sink
 import okio.source
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-class BodyStorage @Inject internal constructor(context: Context) {
+public class BodyStorage @Inject internal constructor(context: Context) {
 
     private val dir = File(context.filesDir, "netstat_bodies").apply { mkdirs() }
 
-    fun write(bytes: ByteArray): String {
+    public fun write(bytes: ByteArray): String {
         val ref = generateRef()
         val file = File(dir, ref)
-        file.sink().buffer().use { it.write(bytes) }
+        deletingOnFailure(file) { file.sink().buffer().use { it.write(bytes) } }
         return ref
+    }
+
+    /**
+     * Swaps the content of [ref] for [bytes], keeping the ref. Written beside it and renamed over it,
+     * so a reader sees the old body or the new one and never half of either.
+     */
+    internal fun replace(ref: String, bytes: ByteArray) {
+        val temp = File(dir, "$ref.tmp")
+        deletingOnFailure(temp) {
+            temp.sink().buffer().use { it.write(bytes) }
+            if (!temp.renameTo(File(dir, ref))) throw IOException("could not replace a stored body")
+        }
+    }
+
+    /** What the body files take on disk, for the storage limit. */
+    internal fun totalBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
+
+    /** A write that throws (a full disk, a body that fails halfway) leaves no file behind. */
+    private inline fun <T> deletingOnFailure(file: File, block: () -> T): T = try {
+        block()
+    } catch (e: Throwable) {
+        file.delete()
+        throw e
     }
 
     /**
@@ -34,15 +60,17 @@ class BodyStorage @Inject internal constructor(context: Context) {
      *
      * Returns `null` if [writer] produced no bytes; the file is cleaned up in that case.
      */
-    fun writeStream(maxBytes: Long = Long.MAX_VALUE, writer: (BufferedSink) -> Unit): WriteResult? {
+    public fun writeStream(maxBytes: Long = Long.MAX_VALUE, writer: (BufferedSink) -> Unit): WriteResult? {
         val ref = generateRef()
         val file = File(dir, ref)
         val previewBuffer = Buffer()
         var size = 0L
+        var total = 0L
 
-        file.sink().use { rawSink ->
+        deletingOnFailure(file) { file.sink().use { rawSink ->
             val capturing = object : ForwardingSink(rawSink) {
                 override fun write(source: Buffer, byteCount: Long) {
+                    total += byteCount
                     // Non-destructively copy the first BODY_PREVIEW_SIZE bytes for preview.
                     val previewRoom = BODY_PREVIEW_SIZE.toLong() - previewBuffer.size
                     if (previewRoom > 0) {
@@ -65,7 +93,7 @@ class BodyStorage @Inject internal constructor(context: Context) {
             capturing.buffer().use { bufferedSink ->
                 writer(bufferedSink)
             }
-        }
+        } }
 
         if (size == 0L && previewBuffer.size == 0L) {
             file.delete()
@@ -78,34 +106,40 @@ class BodyStorage @Inject internal constructor(context: Context) {
             null
         }
 
-        return WriteResult(ref, size, preview)
+        return WriteResult(ref, size, preview, truncated = total > size, fullSize = total)
     }
 
     /**
-     * Opens a body file that is written to over time rather than in one pass — the response of a
-     * `text/event-stream`, whose bytes arrive for as long as the app keeps reading.
-     *
-     * The ref is usable immediately, so the transaction row can point at the file while it is still
-     * growing; readers see whatever has been flushed so far.
+     * Opens a body file that is written to over time rather than in one pass: a response,
+     * whose bytes arrive as the app reads them.
      */
-    fun openAppend(maxBytes: Long = Long.MAX_VALUE): Appender = Appender(File(dir, generateRef()), maxBytes)
+    public fun openAppend(maxBytes: Long = Long.MAX_VALUE): Appender = Appender(File(dir, generateRef()), maxBytes)
 
     /**
-     * A body file being appended to. Not thread-safe: the stream that owns it is read by one
-     * consumer at a time, which is the only thing that writes here.
+     * A body file being appended to.
+     *
+     * Synchronized, because an app may read a response on one thread and close it from another.
+     * Okio's buffered sink is not thread-safe, and a close that lands inside a write throws out of
+     * the write, which is the app's own `read()`.
      */
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    class Appender internal constructor(private val file: File, private val maxBytes: Long) {
-        val ref: String = file.name
+    public class Appender internal constructor(private val file: File, private val maxBytes: Long) {
+        public val ref: String = file.name
         private val sink = file.sink().buffer()
         private val previewBuffer = Buffer()
 
-        /** Bytes accepted so far. Stops growing once [maxBytes] is reached; the overflow is dropped. */
-        var size: Long = 0L
+        /** Bytes offered so far, kept or not. */
+        public var received: Long = 0L
             private set
 
-        fun write(data: ByteArray, offset: Int, length: Int) {
+        /** Bytes accepted so far. Stops growing once [maxBytes] is reached; the overflow is dropped. */
+        public var size: Long = 0L
+            private set
+
+        @Synchronized
+        public fun write(data: ByteArray, offset: Int, length: Int) {
             if (length <= 0) return
+            received += length
             val room = maxBytes - size
             if (room <= 0) return
             val toWrite = minOf(length.toLong(), room).toInt()
@@ -118,14 +152,17 @@ class BodyStorage @Inject internal constructor(context: Context) {
         }
 
         /** Makes everything written so far visible to readers of [ref]. */
-        fun flush() {
+        @Synchronized
+        public fun flush() {
             runCatching { sink.flush() }
         }
 
-        fun preview(): String? =
+        @Synchronized
+        public fun preview(): String? =
             previewBuffer.takeIf { it.size > 0 }?.let { String(it.snapshot().toByteArray(), Charsets.UTF_8) }
 
-        fun close() {
+        @Synchronized
+        public fun close() {
             runCatching { sink.close() }
         }
     }
@@ -140,8 +177,42 @@ class BodyStorage @Inject internal constructor(context: Context) {
         return file.source().buffer().use { it.readByteArray() }
     }
 
-    internal fun delete(ref: String) {
+    public fun delete(ref: String) {
         File(dir, ref).delete()
+    }
+
+    /**
+     * Inflates the gzip body at [ref] into a new body file, capped at [maxBytes], and returns it —
+     * or null when nothing could be inflated. The input is left in place for the caller to delete.
+     *
+     * A body cut off at the capture cap is a gzip stream without its end; whatever inflated before
+     * the stream ran out is kept, which is the prefix the cap promised.
+     */
+    public fun inflateGzip(ref: String, maxBytes: Long = Long.MAX_VALUE): WriteResult? {
+        val input = read(ref) ?: return null
+        var cut = false
+        return runCatching {
+            writeStream(maxBytes) { sink ->
+                GzipSource(input.source()).buffer().use { gzip ->
+                    try {
+                        // Stop pulling once the cap is met: a small gzip can inflate to anything.
+                        var total = 0L
+                        while (total < maxBytes) {
+                            val read = gzip.read(sink.buffer, minOf(8192L, maxBytes - total))
+                            if (read == -1L) break
+                            total += read
+                            sink.emitCompleteSegments()
+                        }
+                        cut = total >= maxBytes && !gzip.exhausted()
+                    } catch (_: EOFException) {
+                        // Truncated input: keep what inflated.
+                        cut = true
+                    }
+                }
+            }
+            // How large it would have been, the gzip trailer says to whoever saw it go by; inflating the
+            // rest only to count it is not worth it.
+        }.getOrNull()?.copy(truncated = cut, fullSize = null)
     }
 
     internal fun deleteAll() {
@@ -169,10 +240,20 @@ class BodyStorage @Inject internal constructor(context: Context) {
 
     private fun generateRef(): String = "${UUID.randomUUID()}.body"
 
-    data class WriteResult(val ref: String, val size: Long, val preview: String?)
+    /**
+     * [size] is what was stored. [truncated] says the body was longer, and [fullSize] how long, when
+     * that is known.
+     */
+    public data class WriteResult(
+        val ref: String,
+        val size: Long,
+        val preview: String?,
+        val truncated: Boolean = false,
+        val fullSize: Long? = null,
+    )
 
-    companion object {
-        const val BODY_PREVIEW_SIZE = 8192
+    public companion object {
+        public const val BODY_PREVIEW_SIZE: Int = 8192
 
         /**
          * Which of [files] (name to last-modified) [pruneOrphans] should delete: unreferenced and
@@ -188,7 +269,7 @@ class BodyStorage @Inject internal constructor(context: Context) {
             .filter { (name, modifiedAt) -> name !in referenced && modifiedAt < writtenBefore }
             .map { (name, _) -> name }
 
-        fun extractPreview(bytes: ByteArray?): String? {
+        internal fun extractPreview(bytes: ByteArray?): String? {
             if (bytes == null || bytes.isEmpty()) return null
             val previewBytes = if (bytes.size > BODY_PREVIEW_SIZE) bytes.copyOf(BODY_PREVIEW_SIZE) else bytes
             return String(previewBytes, Charsets.UTF_8)

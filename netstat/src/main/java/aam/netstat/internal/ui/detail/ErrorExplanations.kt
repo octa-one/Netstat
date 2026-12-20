@@ -2,7 +2,6 @@ package aam.netstat.internal.ui.detail
 
 import aam.netstat.internal.ui.detail.ErrorExplanations.summary
 import aam.netstat.internal.ui.detail.ErrorExplanations.tips
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -73,7 +72,12 @@ internal object ErrorExplanations {
         )
     }
 
-    private val boldTerm = SpanStyle(fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1B21))
+    /**
+     * The key term reads a step stronger than the sentence around it. Weight alone, with no
+     * colour: the tips are built outside a composition, and a colour baked in here would be one
+     * theme's and stay that theme's — [TipRows] sets the sentence colour and this inherits it.
+     */
+    private val boldTerm = SpanStyle(fontWeight = FontWeight.SemiBold)
 
     private fun tip(icon: TipIcon, prefix: String, term: String, suffix: String): Tip =
         Tip(icon, buildAnnotatedString {

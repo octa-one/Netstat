@@ -1,38 +1,46 @@
 package aam.netstat.internal.ui.detail
 
-import aam.netstat.internal.data.db.ConnectionPhase
 import aam.netstat.internal.data.db.GraphQlErrorCapture
+import aam.netstat.internal.data.db.HttpRequestEntity
+import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.TransactionDetail
-import aam.netstat.internal.data.db.TransactionKind
 import aam.netstat.internal.data.db.TransactionTimingEntity
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.export.CurlExporter
+import aam.netstat.internal.ui.common.BINARY_PREVIEW
+import aam.netstat.internal.ui.common.CardActionPadding
+import aam.netstat.internal.ui.common.CardInset
+import aam.netstat.internal.ui.common.CopyIconInset
+import aam.netstat.internal.ui.common.IconTile
+import aam.netstat.internal.ui.common.IconTileSize
+import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.StatRow
+import aam.netstat.internal.ui.common.bodyPreviewLine
+import aam.netstat.internal.ui.common.bodySizeLabel
 import aam.netstat.internal.ui.common.BannerTone
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.CardSectionHeader
+import aam.netstat.internal.ui.common.CardRowPadding
 import aam.netstat.internal.ui.common.CopyIconButton
-import aam.netstat.internal.ui.common.KeyBadge
 import aam.netstat.internal.ui.common.LocalNetstatSnackbar
 import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatConfirmDialog
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatDrillRow
+import aam.netstat.internal.ui.common.NetstatFieldGroupCard
 import aam.netstat.internal.ui.common.NetstatMenuDivider
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.NetstatOverflowAction
+import aam.netstat.internal.ui.common.NetstatSectionCard
 import aam.netstat.internal.ui.common.StatCell
 import aam.netstat.internal.ui.common.StateBanner
 import aam.netstat.internal.ui.common.TagChip
 import aam.netstat.internal.ui.common.formatDuration
 import aam.netstat.internal.ui.common.formatHttpProtocol
-import aam.netstat.internal.ui.common.formatSize
 import aam.netstat.internal.ui.common.formatTlsVersion
+import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.tls.TlsStatus
 import aam.netstat.internal.ui.detail.tls.tlsStatusFor
 import aam.netstat.internal.ui.export.ExportSheet
-import aam.netstat.internal.ui.list.connectionName
 import aam.netstat.internal.ui.preview.PreviewData
 import aam.netstat.internal.ui.theme.CodeSyntax
 import aam.netstat.internal.ui.theme.MonoFamily
@@ -42,11 +50,9 @@ import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.RobotoFamily
 import aam.netstat.internal.ui.theme.RolePalette
-import aam.netstat.internal.ui.theme.TimingColors
 import aam.netstat.internal.ui.theme.methodColors
 import aam.netstat.internal.ui.theme.statusColors
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,16 +62,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -74,7 +78,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -106,14 +109,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -133,13 +132,11 @@ internal fun TransactionDetailScreen(
     onNavigateToBody: (type: String) -> Unit = {},
     onNavigateToTls: () -> Unit = {},
     onNavigateToQueryParams: () -> Unit = {},
-    /** Scopes the list to this stream's events (3L), the way a socket scopes it to its frames. */
-    onViewStreamEvents: (Long, String) -> Unit = { _, _ -> },
     viewModel: TransactionDetailViewModel = viewModel(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
-    val detail by viewModel.detail.collectAsState(initial = null)
+    val detail by viewModel.detail.collectAsState()
     val sections by viewModel.sections.collectAsState()
     val dialog by viewModel.dialog.collectAsState()
     val copy = rememberCopyAction()
@@ -159,16 +156,12 @@ internal fun TransactionDetailScreen(
         onExport = { viewModel.openDialog(DetailDialog.Export) },
         // 2h: cURL is a first-class row, not something hidden behind the export sheet.
         onCopyCurl = {
-            val curl = detail?.let { CurlExporter.exportSingle(it, viewModel::getBodyBytes) }
-            if (curl != null) {
-                copy(curl, "Copied as cURL")
-            } else {
-                snackbar.show("Nothing to copy", showCheck = false)
+            viewModel.curl { curl ->
+                if (curl != null) copy(curl) else snackbar.show("Nothing to copy", showCheck = false)
             }
         },
         onDelete = { viewModel.openDialog(DetailDialog.ConfirmDelete) },
         onAddTag = viewModel::addTag,
-        onViewStreamEvents = { name -> onViewStreamEvents(transactionId, name) },
     )
 
     when (dialog) {
@@ -210,7 +203,6 @@ private fun DetailScaffold(
     onCopyCurl: () -> Unit = {},
     onDelete: () -> Unit = {},
     onAddTag: (String) -> Unit = {},
-    onViewStreamEvents: (String) -> Unit = {},
 ) {
     val isFailed = detail?.transaction?.status == "failed"
     // 3f names the screen after the operation, because "Transaction" says nothing that the request
@@ -219,14 +211,12 @@ private fun DetailScaffold(
     NetstatDetailScaffold(
         title = when {
             isFailed -> "Request"
-            operationName != null -> listOfNotNull(detail.request?.gqlOperation, operationName).joinToString(" ")
+            operationName != null -> listOfNotNull(detail.request.gqlOperation, operationName).joinToString(" ")
             else -> "Transaction"
         },
         subtitle = detail?.request?.let { "${it.method} ${it.path}" },
         onBack = onBack,
-        // 1dp divider directly under the app bar — success layout only (1d).
-        showDivider = detail != null && !isFailed,
-        loading = detail == null,
+        loading = detail == null || !sections.loaded,
         // Every state carries the kebab (1d/1L/3b); export lives behind it.
         actions = {
             // 2h: copy as cURL · export (all five formats) · destructive delete.
@@ -266,7 +256,6 @@ private fun DetailScaffold(
                 onNavigateToCookies = onNavigateToCookies,
                 onNavigateToQueryParams = onNavigateToQueryParams,
                 onAddTag = onAddTag,
-                onViewStreamEvents = onViewStreamEvents,
             )
         }
     }
@@ -286,7 +275,6 @@ private fun DetailBody(
     onNavigateToCookies: () -> Unit,
     onNavigateToQueryParams: () -> Unit,
     onAddTag: (String) -> Unit,
-    onViewStreamEvents: (String) -> Unit = {},
 ) {
     val copy = rememberCopyAction()
     val request = detail.request
@@ -296,7 +284,6 @@ private fun DetailBody(
     val isInFlight = status == "in_progress"
     /** The process died mid-call. Whatever is on screen is all that was ever captured. */
     val isInterrupted = status == "interrupted"
-    val isStream = detail.transaction.kind == TransactionKind.SSE
 
     // Decoded once, in the ViewModel — see TransactionSections.
     val gqlErrors = sections.gqlErrors
@@ -306,13 +293,7 @@ private fun DetailBody(
     val sentCookies = sections.sentCookies
     val setCookies = sections.setCookies
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    NetstatCardColumn(modifier = modifier) {
         if (isInterrupted) {
             // Above everything, because it changes how the rest of the screen should be read: a
             // missing header or a body that stops early is the capture ending, not the server.
@@ -323,10 +304,11 @@ private fun DetailBody(
             )
         }
         if (isFailed) {
-            // 1L order: error banner → what-to-check → URL → stat grid → timing → action
+            // 1L order: error banner → what-to-check → URL → stat grid → timing
             ErrorBannerCard(
                 errorType = detail.transaction.errorType,
                 errorMessage = detail.transaction.errorMessage,
+                onCopy = copy::invoke,
             )
             WhatToCheckCard(detail.transaction.errorType)
             request?.url?.let { url -> RequestUrlCard(url, showCopy = false) }
@@ -334,56 +316,51 @@ private fun DetailBody(
             // Real measured duration of the failed call (the error interceptor records durationMs
             // on the empty response); fall back to summed reached phases only if that's missing.
             val failedAfter = response?.durationMs?.takeIf { it > 0 }
-                ?: detail.timing?.let { t -> reachedMs(t).takeIf { it > 0 } }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ?: detail.timing?.measuredMs()?.takeIf { it > 0 }
+            StatRow { cell ->
                 StatCell(
                     "Method",
                     request?.method ?: "-",
-                    Modifier.weight(1f),
+                    cell,
                     valueColor = methodColors(request?.method).content,
                 )
                 StatCell(
                     "Failed after",
                     failedAfter?.let { formatDuration(it) } ?: "—",
-                    Modifier.weight(1f),
+                    cell,
                     valueFontSize = 15.sp,
                 )
             }
 
+            // What was sent is half of debugging a failure, and it was captured before the call
+            // failed — the headers and body are there even though no response is.
+            RequestDrillRow(request, reqHeaderCount, onClick = { onNavigateToBody("request") })
+
             detail.timing?.let { t ->
                 t.failedPhase?.let { phase -> FailedTimingCard(t, phase) }
             }
-
-            PillButton(
-                text = "Copy error",
-                filled = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val msg = listOfNotNull(detail.transaction.errorType, detail.transaction.errorMessage).joinToString(": ")
-                    copy(msg, "Error copied")
-                },
-            )
         } else if (isInFlight || (isInterrupted && response == null)) {
             // 3b order: URL (no copy) → status/elapsed → in-flight timing → dimmed response slot
             request?.url?.let { url -> RequestUrlCard(url, showCopy = false) }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatRow { cell ->
                 if (isInFlight) {
-                    InFlightStatusCell(Modifier.weight(1f))
-                    ElapsedCell(startedAt = detail.transaction.timestamp, modifier = Modifier.weight(1f))
+                    InFlightStatusCell(cell)
+                    ElapsedCell(startedAt = detail.transaction.timestamp, modifier = cell)
                 } else {
                     // No spinner and no clock: this one is not coming, and there is no elapsed to
                     // count — the response never arrived, so the call has no measured duration.
                     StatCell(
                         "Method",
                         request?.method ?: "-",
-                        Modifier.weight(1f),
+                        cell,
                         valueColor = methodColors(request?.method).content,
                     )
-                    StatCell("Status", "—", Modifier.weight(1f), valueFontSize = 15.sp)
+                    StatCell("Status", "—", cell, valueFontSize = 15.sp)
                 }
             }
 
+            RequestDrillRow(request, reqHeaderCount, onClick = { onNavigateToBody("request") })
             InFlightTimingCard(detail.timing, interrupted = !isInFlight)
             if (isInFlight) PendingResponseCard()
         } else {
@@ -401,12 +378,12 @@ private fun DetailBody(
             request?.url?.let { url -> RequestUrlCard(url, showCopy = true) }
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatRow { cell ->
                     val code = response?.statusCode
                     StatusStatCell(
                         code = code,
                         status = status,
-                        modifier = Modifier.weight(1f),
+                        modifier = cell,
                         onInfo = code?.let { { onOpenDialog(DetailDialog.StatusCode) } },
                         // 3f: a GraphQL 200 whose body carried errors is not a success, and the
                         // status cell is where that has to be said — the code alone is a lie here.
@@ -415,14 +392,14 @@ private fun DetailBody(
                     StatCell(
                         "Method",
                         request?.method ?: "-",
-                        Modifier.weight(1f),
+                        cell,
                         valueColor = methodColors(request?.method).content,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCell("Protocol", formatHttpProtocol(response?.httpProtocol), Modifier.weight(1f), valueFontSize = 15.sp)
+                StatRow { cell ->
+                    StatCell("Protocol", formatHttpProtocol(response?.httpProtocol), cell, valueFontSize = 15.sp)
                     val durationText = response?.durationMs?.takeIf { it > 0 }?.let { formatDuration(it) } ?: "—"
-                    StatCell("Duration", durationText, Modifier.weight(1f), valueFontSize = 15.sp)
+                    StatCell("Duration", durationText, cell, valueFontSize = 15.sp)
                 }
             }
 
@@ -437,44 +414,12 @@ private fun DetailBody(
                                 listOfNotNull(error.message, error.code, error.path?.let { "path: $it" })
                                     .joinToString(" · ")
                             },
-                            "GraphQL errors copied",
                         )
                     },
                 )
             }
 
-            // Request card
-            NetstatDrillRow(
-                icon = Icons.Default.ArrowUpward,
-                iconTint = NetstatColors.RequestBlue,
-                iconBg = NetstatColors.RequestBlueContainer,
-                title = "Request",
-                // A GraphQL request's content type is `application/json` on every single one of
-                // them; naming the protocol says more (3f).
-                badgeText = if (request?.gqlOperation != null || request?.gqlOperationName != null) {
-                    "GraphQL"
-                } else {
-                    request?.contentType?.let(::shortContentType)
-                },
-                badgeContent = if (request?.gqlOperationName != null || request?.gqlOperation != null) {
-                    RolePalette.Purple.content
-                } else {
-                    NetstatColors.RequestBlue
-                },
-                badgeContainer = if (request?.gqlOperationName != null || request?.gqlOperation != null) {
-                    RolePalette.Purple.container
-                } else {
-                    NetstatColors.RequestBlueContainer
-                },
-                badgeMono = request?.gqlOperationName == null && request?.gqlOperation == null,
-                meta = listOfNotNull(
-                    request?.gqlVariableCount?.takeIf { it > 0 }?.let { "$it vars" }
-                        ?: "$reqHeaderCount hdrs",
-                    request?.size?.takeIf { it > 0 }?.let { formatSize(it) },
-                ).joinToString(" · "),
-                subtitle = request?.bodyPreview,
-                onClick = { onNavigateToBody("request") },
-            )
+            RequestDrillRow(request, reqHeaderCount, onClick = { onNavigateToBody("request") })
 
             // Response card
             if (response != null) {
@@ -487,47 +432,23 @@ private fun DetailBody(
                     // "data + errors" is what a partial GraphQL result actually is, and it warns
                     // that the body is not the clean shape the 200 implies.
                     badgeText = if (carriesErrors) {
-                        "data + errors"
+                        // Null when the body was too large to look: then only the errors are known.
+                        if (response.gqlHasData == true) "data + errors" else "errors"
                     } else {
                         response.contentType?.let(::shortContentType)
                     },
                     badgeContent = if (carriesErrors) RolePalette.Warn.content else NetstatColors.SecureGreen,
                     badgeContainer = if (carriesErrors) RolePalette.Warn.container else NetstatColors.SecureContainer,
-                    badgeMono = !carriesErrors,
-                    meta = "$respHeaderCount hdrs" + (response.size.takeIf { it > 0 }?.let { " · ${formatSize(it)}" } ?: ""),
-                    subtitle = response.bodyPreview,
+                    meta = "$respHeaderCount hdrs" + (response.bodySizeLabel()?.let { " · $it" } ?: ""),
+                    subtitle = bodyPreviewLine(response.bodyPreview),
+                    subtitleMono = bodyPreviewLine(response.bodyPreview) != BINARY_PREVIEW,
                     onClick = { onNavigateToBody("response") },
-                )
-            }
-
-            // 3j → 3L: a stream's events live in the list, scoped to it, exactly as a socket's
-            // frames do — there is one feed, not a second list per connection.
-            if (isStream) {
-                val open = detail.transaction.closedAt == null && status != "failed"
-                val events = detail.transaction.eventCount ?: 0
-                NetstatDrillRow(
-                    icon = Icons.Default.RssFeed,
-                    iconTint = RolePalette.Amber.content,
-                    iconBg = RolePalette.Amber.container,
-                    title = "Stream events",
-                    badgeText = if (open) "LIVE" else "ENDED",
-                    badgeContent = if (open) RolePalette.Green.content else RolePalette.Neutral.content,
-                    badgeContainer = if (open) RolePalette.Green.container else RolePalette.Neutral.container,
-                    badgeMono = false,
-                    meta = if (events == 1) "1 event" else "$events events",
-                    subtitle = "Filters the list to this stream",
-                    subtitleMono = false,
-                    onClick = { onViewStreamEvents(connectionName(request?.path, request?.host)) },
                 )
             }
 
             // Timing breakdown (only phases with real measurements)
             detail.timing?.let { t ->
-                val phases = timingPhases(t)
-                if (phases.isNotEmpty()) {
-                    val total = response?.durationMs?.takeIf { it > 0 } ?: phases.sumOf { it.ms }
-                    TimingBreakdownCard(phases, total)
-                }
+                TimingBreakdownCard(t, totalMs = response?.durationMs?.takeIf { it > 0 })
             }
 
             // Query params
@@ -535,7 +456,7 @@ private fun DetailBody(
                 NetstatDrillRow(
                     icon = Icons.Outlined.Search,
                     iconTint = CodeSyntax.Attr,
-                    iconBg = ParamsIconBg,
+                    iconBg = NetstatColors.GraphQlContainer,
                     title = "Query parameters",
                     meta = "${queryParams.size} params",
                     subtitle = queryParamsPreview(queryParams),
@@ -558,44 +479,10 @@ private fun DetailBody(
 
             // Security card — the badge carries the same verdict the TLS screen computes (2y/2z/3a),
             // so an expired, expiring or weak connection is never advertised as green "Valid" here.
-            response?.tlsVersion?.let { tls ->
-                val verdict = remember(response) { tlsStatusFor(response) }
-                val badgeLabel = when (verdict) {
-                    TlsStatus.Secure -> "Valid"
-                    TlsStatus.Expiring -> "Expires soon"
-                    TlsStatus.Weak -> "Weak"
-                    TlsStatus.Expired -> "Expired"
-                }
-                val badgeTone = when (verdict) {
-                    TlsStatus.Secure -> NetstatColors.SecureGreen to NetstatColors.SecureContainer
-                    TlsStatus.Expiring, TlsStatus.Weak -> RolePalette.Warn.content to RolePalette.Warn.container
-                    TlsStatus.Expired -> NetstatColors.Error to NetstatColors.ErrorContainer
-                }
-                NetstatDrillRow(
-                    icon = if (verdict == TlsStatus.Secure) Icons.Default.VerifiedUser else Icons.Default.Warning,
-                    iconTint = badgeTone.first,
-                    iconBg = badgeTone.second,
-                    title = "Security",
-                    badgeText = badgeLabel,
-                    badgeContent = badgeTone.first,
-                    badgeContainer = badgeTone.second,
-                    badgeMono = false,
-                    subtitle = tlsSummary(tls, response.cipherSuite, request?.host),
-                    onClick = onNavigateToTls,
-                )
-            }
+            response?.let { SecurityDrillRow(it, request?.host, onNavigateToTls) }
 
-            // Tags (always shown so the "+ Add tag" affordance is present)
-            NetstatCard(modifier = Modifier.fillMaxWidth()) {
-                CardLabel("Tags")
-                Spacer(Modifier.height(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    detail.tags.forEach { TagChip(it) }
-                    AddTagChip(onClick = { onOpenDialog(DetailDialog.AddTag) })
-                }
-            }
+            TagsCard(detail.tags, onAddTag = { onOpenDialog(DetailDialog.AddTag) })
         }
-        Spacer(Modifier.height(4.dp))
     }
 
     if (dialog == DetailDialog.AddTag) {
@@ -629,10 +516,8 @@ private fun RequestUrlCard(url: String, showCopy: Boolean) {
             if (showCopy) {
                 CopyIconButton(
                     contentDescription = "Copy URL",
-                    onClick = { copy(url, "URL copied") },
-                    modifier = Modifier.padding(start = 2.dp),
-                    tint = NetstatColors.TextSecondary,
-                    iconSize = 20.dp,
+                    onClick = { copy(url) },
+                    modifier = Modifier.offset(x = CopyIconInset),
                 )
             }
         }
@@ -645,15 +530,9 @@ private fun CardLabel(text: String) {
     // whereas NetstatType.SectionLabel is 0.7sp — kept exact to preserve the 1d/1L rendering.
     Text(
         text = text.uppercase(),
-        style = NetstatType.SectionLabel.copy(letterSpacing = 0.6.sp),
+        style = NetstatType.SectionLabel,
     )
 }
-
-/** Icon-tile background of the query-parameters drill (1d) — the purple pair of [CodeSyntax.Attr]. */
-private val ParamsIconBg = Color(0xFFEDE6F6)
-
-/** The lighter stripe of the in-progress timing segment (3b); the darker one is [NetstatColors.Outline]. */
-private val StripeLight = Color(0xFFD9DAE1)
 
 /**
  * The Status cell of 1d: the code in its status color with the reason phrase set beside it as
@@ -707,21 +586,24 @@ private fun StatusStatCell(
             }
         }
     }
-    val base = modifier.clip(NetstatShapes.Card).background(NetstatColors.Card)
+    val base = modifier.netstatCardSurface()
     Column(
         modifier = (if (onInfo != null) base.clickable(onClick = onInfo) else base)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(CardActionPadding),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("STATUS", style = NetstatType.SectionLabel)
             Spacer(Modifier.weight(1f))
             if (onInfo != null) {
-                Icon(
-                    Icons.Outlined.Info,
-                    contentDescription = "What this status code means",
-                    tint = NetstatColors.TextFaint,
-                    modifier = Modifier.size(15.dp),
-                )
+                // Taller than the label, so it takes no height: the label stays level with its neighbour's.
+                Box(Modifier.width(15.dp).height(1.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = "What this status code means",
+                        tint = NetstatColors.TextFaint,
+                        modifier = Modifier.requiredSize(15.dp),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(5.dp))
@@ -739,20 +621,7 @@ private fun StatusStatCell(
 private fun OperationCard(name: String?, type: String?, persisted: Boolean) {
     NetstatCard(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(RolePalette.Purple.container),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Hub,
-                    contentDescription = null,
-                    tint = RolePalette.Purple.content,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
+            IconTile(Icons.Default.Hub, tint = RolePalette.Purple.content, background = RolePalette.Purple.container)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 CardLabel("Operation")
@@ -765,8 +634,8 @@ private fun OperationCard(name: String?, type: String?, persisted: Boolean) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    type?.let { KeyBadge(it, tone = RolePalette.Purple) }
-                    if (persisted) KeyBadge("persisted", tone = RolePalette.Neutral)
+                    type?.let { Pill(it, RolePalette.Purple) }
+                    if (persisted) Pill("persisted", RolePalette.Neutral)
                 }
             }
         }
@@ -780,38 +649,33 @@ private fun OperationCard(name: String?, type: String?, persisted: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GraphQlErrorsCard(errors: List<GraphQlErrorCapture>, onCopy: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.Card),
+    NetstatSectionCard(
+        title = "GraphQL errors",
+        badge = { Pill(errors.size.toString(), RolePalette.Warn) },
+        action = { CopyIconButton(contentDescription = "Copy GraphQL errors", onClick = onCopy) },
     ) {
-        CardSectionHeader(
-            title = "GraphQL errors",
-            badge = { KeyBadge(errors.size.toString(), tone = RolePalette.Warn, mono = true) },
-            trailing = { CopyIconButton(contentDescription = "Copy GraphQL errors", onClick = onCopy) },
-        )
         errors.forEach { error ->
-            CardRowDivider()
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Text(
-                    error.message,
-                    style = NetstatType.Body.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                )
-                val chips = listOfNotNull(
-                    error.code?.let { it to RolePalette.Warn },
-                    error.path?.let { "path: $it" to RolePalette.Muted },
-                    error.location?.let { it to RolePalette.Muted },
-                )
-                if (chips.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        chips.forEach { (text, tone) -> KeyBadge(text, tone = tone, mono = true) }
+            row {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(CardRowPadding),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Text(
+                        error.message,
+                        style = NetstatType.Body.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                    )
+                    val chips = listOfNotNull(
+                        error.code?.let { it to RolePalette.Warn },
+                        error.path?.let { "path: $it" to RolePalette.Muted },
+                        error.location?.let { it to RolePalette.Muted },
+                    )
+                    if (chips.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            chips.forEach { (text, tone) -> Pill(text, tone) }
+                        }
                     }
                 }
             }
@@ -824,9 +688,8 @@ private fun GraphQlErrorsCard(errors: List<GraphQlErrorCapture>, onCopy: () -> U
 private fun InFlightStatusCell(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.Card)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .netstatCardSurface()
+            .padding(CardActionPadding),
     ) {
         Text("STATUS", style = NetstatType.SectionLabel)
         Spacer(Modifier.height(5.dp))
@@ -863,89 +726,6 @@ private fun ElapsedCell(startedAt: Long, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * 3b timing card: the phases that already completed, then a striped segment for the one still
- * running. Phase rows only appear once a real measurement exists — while the adapter has not
- * persisted any timing yet the card is just the striped bar and the "in progress" legend row.
- *
- * [interrupted] says the call is not running any more: the phases that did complete are still
- * measurements, but the striped tail is where the capture ended rather than something to wait for.
- * The stripes stay — they mean "unmeasured" either way — and only the words change, because a card
- * that says "waiting…" about a call from a process that is gone is the ticking-clock bug in
- * another shape.
- */
-@Composable
-private fun InFlightTimingCard(timing: TransactionTimingEntity?, interrupted: Boolean = false) {
-    val done = timing?.let { timingPhases(it) }.orEmpty()
-    val doneMs = done.sumOf { it.ms }.coerceAtLeast(1L)
-    val stripeWidth = with(LocalDensity.current) { 12.dp.toPx() }
-    val stripes = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to NetstatColors.Outline,
-            0.5f to NetstatColors.Outline,
-            0.5f to StripeLight,
-            1f to StripeLight,
-        ),
-        start = Offset.Zero,
-        end = Offset(stripeWidth, 0f),
-        tileMode = TileMode.Repeated,
-    )
-
-    NetstatCard(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Timing breakdown", style = NetstatType.CardTitle)
-            Text(
-                if (interrupted) "incomplete" else "waiting…",
-                style = NetstatType.Meta.copy(fontSize = 11.5.sp),
-            )
-        }
-        Spacer(Modifier.height(13.dp))
-        Row(
-            Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)).background(NetstatColors.DividerStrong),
-        ) {
-            done.forEach { p ->
-                Box(Modifier.fillMaxHeight().weight(p.ms.coerceAtLeast(1L).toFloat()).background(p.color))
-            }
-            // The running phase has no measurement yet — give it half the bar next to what's done.
-            Box(Modifier.fillMaxHeight().weight(doneMs.toFloat()).background(stripes))
-        }
-        Spacer(Modifier.height(13.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            done.forEach { p ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(p.color))
-                    Spacer(Modifier.width(9.dp))
-                    Text(p.label, style = NetstatType.Body.copy(fontSize = 12.5.sp))
-                    Spacer(Modifier.weight(1f))
-                    Text("${p.ms} ms", style = NetstatType.Value.copy(fontSize = 12.sp, color = NetstatColors.TextSecondary))
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(NetstatColors.Outline))
-                Spacer(Modifier.width(9.dp))
-                Text(inFlightPhaseLabel(done), style = NetstatType.Body.copy(fontSize = 12.5.sp))
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (interrupted) "never measured" else "in progress",
-                    style = NetstatType.Value.copy(fontSize = 12.sp, color = NetstatColors.TextMuted),
-                )
-            }
-        }
-    }
-}
-
-/** The phase the call is sitting in: the first one after everything already measured. */
-private fun inFlightPhaseLabel(done: List<TimingPhase>): String =
-    phaseFullLabel(
-        when (done.size) {
-            0 -> ConnectionPhase.DNS
-            1 -> ConnectionPhase.TCP
-            2 -> ConnectionPhase.TLS
-            3 -> ConnectionPhase.TTFB
-            else -> ConnectionPhase.TRANSFER
-        },
-    )
-
 /** 3b's dimmed placeholder where the Response drill will appear. */
 @Composable
 private fun PendingResponseCard() {
@@ -954,17 +734,7 @@ private fun PendingResponseCard() {
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(NetstatColors.DividerStrong),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.ArrowDownward,
-                    contentDescription = null,
-                    tint = NetstatColors.TextFaint,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
+            IconTile(Icons.Default.ArrowDownward, tint = NetstatColors.TextFaint, background = NetstatColors.DividerStrong)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Response", style = NetstatType.CardTitle.copy(color = NetstatColors.TextTertiary))
@@ -1011,170 +781,69 @@ private fun cookiePreview(sentNames: List<String>, setNames: List<String>): Stri
     }
 }
 
-private class TimingPhase(val label: String, val ms: Long, val color: Color)
-
-private fun timingPhases(t: TransactionTimingEntity): List<TimingPhase> = buildList {
-    t.dnsMs?.let { add(TimingPhase("DNS lookup", it, TimingColors.Dns)) }
-    t.tcpMs?.let { add(TimingPhase("TCP connect", it, TimingColors.Tcp)) }
-    t.tlsMs?.let { add(TimingPhase("TLS handshake", it, TimingColors.Tls)) }
-    t.ttfbMs?.let { add(TimingPhase("Waiting (TTFB)", it, TimingColors.Ttfb)) }
-    t.transferMs?.let { add(TimingPhase("Content transfer", it, TimingColors.Transfer)) }
-}
-
-private fun reachedMs(t: TransactionTimingEntity): Long =
-    listOfNotNull(t.dnsMs, t.tcpMs, t.tlsMs, t.ttfbMs, t.transferMs).sum()
-
+/**
+ * The drill into the request's headers and body (1d). Every state of the screen has one: a
+ * failed or unfinished call has no response to show, but what it sent was captured all the same.
+ */
 @Composable
-private fun TimingBreakdownCard(phases: List<TimingPhase>, totalMs: Long) {
-    NetstatCard(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Timing breakdown", style = NetstatType.CardTitle)
-            Text("$totalMs ms", style = NetstatType.Value.copy(fontWeight = FontWeight.Bold))
-        }
-        Spacer(Modifier.height(13.dp))
-        Row(
-            Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)),
-        ) {
-            phases.forEach { p ->
-                Box(Modifier.fillMaxHeight().weight(p.ms.coerceAtLeast(1L).toFloat()).background(p.color))
-            }
-        }
-        Spacer(Modifier.height(13.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            phases.forEach { p ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(p.color))
-                    Spacer(Modifier.width(9.dp))
-                    Text(p.label, style = NetstatType.Body.copy(fontSize = 12.5.sp))
-                    Spacer(Modifier.weight(1f))
-                    Text("${p.ms} ms", style = NetstatType.Value.copy(fontSize = 12.5.sp, color = NetstatColors.TextSecondary))
-                }
-            }
-        }
-    }
-}
-
-/** The phases the failed-timing progress bar is divided into; REQUEST has no bar segment. */
-private val FAILED_PHASE_ORDER = listOf(
-    ConnectionPhase.DNS, ConnectionPhase.TCP, ConnectionPhase.TLS,
-    ConnectionPhase.TTFB, ConnectionPhase.TRANSFER,
-)
-
-private fun phaseFullLabel(phase: ConnectionPhase): String = when (phase) {
-    ConnectionPhase.DNS -> "DNS lookup"
-    ConnectionPhase.TCP -> "TCP connect"
-    ConnectionPhase.TLS -> "TLS handshake"
-    ConnectionPhase.REQUEST -> "Sending request"
-    ConnectionPhase.TTFB -> "Waiting (TTFB)"
-    ConnectionPhase.TRANSFER -> "Content transfer"
-}
-
-private fun phaseShortLabel(phase: ConnectionPhase): String = when (phase) {
-    ConnectionPhase.DNS -> "DNS"
-    ConnectionPhase.TCP -> "TCP"
-    ConnectionPhase.TLS -> "TLS"
-    ConnectionPhase.REQUEST -> "request"
-    ConnectionPhase.TTFB -> "TTFB"
-    ConnectionPhase.TRANSFER -> "transfer"
-}
-
-private fun phaseDisplay(phase: ConnectionPhase): String = when (phase) {
-    ConnectionPhase.DNS -> "DNS"
-    ConnectionPhase.TCP -> "TCP"
-    ConnectionPhase.TLS -> "TLS"
-    ConnectionPhase.REQUEST -> "Request"
-    ConnectionPhase.TTFB -> "TTFB"
-    ConnectionPhase.TRANSFER -> "Transfer"
-}
-
-/** Measured duration for [phase], or null if the phase never completed (skipped or failed). */
-private fun TransactionTimingEntity.msFor(phase: ConnectionPhase): Long? = when (phase) {
-    ConnectionPhase.DNS -> dnsMs
-    ConnectionPhase.TCP -> tcpMs
-    ConnectionPhase.TLS -> tlsMs
-    ConnectionPhase.REQUEST -> null
-    ConnectionPhase.TTFB -> ttfbMs
-    ConnectionPhase.TRANSFER -> transferMs
+private fun RequestDrillRow(request: HttpRequestEntity?, reqHeaderCount: Int, onClick: () -> Unit) {
+    NetstatDrillRow(
+        icon = Icons.Default.ArrowUpward,
+        iconTint = NetstatColors.RequestBlue,
+        iconBg = NetstatColors.RequestBlueContainer,
+        title = "Request",
+        // A GraphQL request's content type is `application/json` on every single one of
+        // them; naming the protocol says more (3f).
+        badgeText = if (request?.gqlOperation != null || request?.gqlOperationName != null) {
+            "GraphQL"
+        } else {
+            request?.contentType?.let(::shortContentType)
+        },
+        badgeContent = if (request?.gqlOperationName != null || request?.gqlOperation != null) {
+            RolePalette.Purple.content
+        } else {
+            NetstatColors.RequestBlue
+        },
+        badgeContainer = if (request?.gqlOperationName != null || request?.gqlOperation != null) {
+            RolePalette.Purple.container
+        } else {
+            NetstatColors.RequestBlueContainer
+        },
+        meta = listOfNotNull(
+            request?.gqlVariableCount?.takeIf { it > 0 }?.let { "$it vars" }
+                ?: "$reqHeaderCount hdrs",
+            request?.bodySizeLabel(),
+        ).joinToString(" · "),
+        subtitle = bodyPreviewLine(request?.bodyPreview),
+        subtitleMono = bodyPreviewLine(request?.bodyPreview) != BINARY_PREVIEW,
+        onClick = onClick,
+    )
 }
 
 @Composable
-private fun FailedTimingCard(timing: TransactionTimingEntity, failedPhase: ConnectionPhase) {
-    // A phase was reached iff it has a measured duration — chronological position can't tell,
-    // because pooled connections skip DNS/TCP/TLS entirely.
-    val reached = FAILED_PHASE_ORDER.filter { it != failedPhase && timing.msFor(it) != null }
-    val notReached = FAILED_PHASE_ORDER.filter { it != failedPhase && timing.msFor(it) == null }
-    val reachedFraction = ((reached.size + 1).toFloat() / FAILED_PHASE_ORDER.size).coerceIn(0.15f, 1f)
-
-    NetstatCard(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Timing", style = NetstatType.CardTitle)
-            Text("stopped at ${phaseDisplay(failedPhase)}", style = NetstatType.BadgeLarge.copy(color = NetstatColors.Error))
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(5.dp)).background(TimingColors.Track),
-        ) {
-            Box(Modifier.fillMaxHeight().weight(reachedFraction).background(NetstatColors.BadgeDot))
-            Box(Modifier.fillMaxHeight().weight((1f - reachedFraction).coerceAtLeast(0.001f)))
-        }
-        Spacer(Modifier.height(12.dp))
-        if (reached.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(NetstatColors.BadgeDot))
-                Spacer(Modifier.width(9.dp))
-                Text(
-                    reached.joinToString(" · ") { phaseShortLabel(it) },
-                    style = NetstatType.Body.copy(fontSize = 12.5.sp),
-                )
-                Spacer(Modifier.weight(1f))
-                Text("reached", style = NetstatType.Value.copy(fontSize = 12.5.sp, color = NetstatColors.TextSecondary))
-            }
-            Spacer(Modifier.height(9.dp))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(NetstatColors.Error))
-            Spacer(Modifier.width(9.dp))
-            Text(phaseFullLabel(failedPhase), style = NetstatType.Body.copy(fontSize = 12.5.sp))
-            Spacer(Modifier.weight(1f))
-            Text("failed", style = NetstatType.Value.copy(fontSize = 12.5.sp, color = NetstatColors.Error))
-        }
-        if (notReached.isNotEmpty()) {
-            Spacer(Modifier.height(9.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.dp)).background(TimingColors.Inactive))
-                Spacer(Modifier.width(9.dp))
-                Text(
-                    notReached.joinToString(" · ") { phaseShortLabel(it) },
-                    style = NetstatType.Body.copy(fontSize = 12.5.sp, color = NetstatColors.TextFaint),
-                )
-                Spacer(Modifier.weight(1f))
-                Text("not reached", style = NetstatType.Value.copy(fontSize = 12.5.sp, color = NetstatColors.TextFaint))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ErrorBannerCard(errorType: String?, errorMessage: String?) {
+private fun ErrorBannerCard(errorType: String?, errorMessage: String?, onCopy: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(Brush.verticalGradient(listOf(NetstatColors.ErrorBannerTop, NetstatColors.ErrorBannerBottom)))
-            .padding(16.dp),
+            .netstatCardSurface(Brush.verticalGradient(listOf(NetstatColors.ErrorBannerTop, NetstatColors.ErrorBannerBottom)))
+            .padding(CardInset),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(NetstatColors.Error),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-            }
+            IconTile(Icons.Default.Warning, tint = NetstatColors.OnErrorFill, background = NetstatColors.ErrorFill, size = IconTileSize.Hero)
             Spacer(Modifier.width(12.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text("Request failed", style = NetstatType.BannerTitle.copy(color = NetstatColors.ErrorTitle))
                 Text(ErrorExplanations.summary(errorType), style = NetstatType.BannerSubtitle.copy(color = NetstatColors.OnErrorContainer))
+            }
+            val error = listOfNotNull(errorType, errorMessage).joinToString(": ")
+            if (error.isNotEmpty()) {
+                CopyIconButton(
+                    contentDescription = "Copy error",
+                    onClick = { onCopy(error) },
+                    modifier = Modifier.offset(x = CopyIconInset),
+                    tint = NetstatColors.OnErrorContainer,
+                )
             }
         }
         val detailText = errorMessage ?: errorType
@@ -1189,7 +858,7 @@ private fun ErrorBannerCard(errorType: String?, errorMessage: String?) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x99FFFFFF))
+                    .background(NetstatColors.InsetVeil)
                     .padding(horizontal = 13.dp, vertical = 11.dp),
             )
         }
@@ -1198,9 +867,7 @@ private fun ErrorBannerCard(errorType: String?, errorMessage: String?) {
 
 @Composable
 private fun WhatToCheckCard(errorType: String?) {
-    NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        CardLabel("What to check")
-        Spacer(Modifier.height(12.dp))
+    NetstatFieldGroupCard("What to check") {
         TipRows(ErrorExplanations.tips(errorType))
     }
 }
@@ -1231,16 +898,33 @@ private fun tipIconVector(icon: ErrorExplanations.TipIcon): ImageVector = when (
     ErrorExplanations.TipIcon.SERVER -> Icons.Outlined.Dns
 }
 
+/**
+ * The tags on one row, always shown so the "+ Add tag" affordance is there. Shared by the HTTP and
+ * the WebSocket screen: a tag is a property of a capture row, whichever protocol made it.
+ */
+@Composable
+internal fun TagsCard(tags: List<String>, onAddTag: () -> Unit, modifier: Modifier = Modifier) {
+    NetstatCard(modifier = modifier.fillMaxWidth()) {
+        CardLabel("Tags")
+        Spacer(Modifier.height(10.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tags.forEach { TagChip(it) }
+            AddTagChip(onClick = onAddTag)
+        }
+    }
+}
+
 /** Dashed-outline "+ Add tag" chip that opens the add-tag dialog. */
 @Composable
 private fun AddTagChip(onClick: () -> Unit) {
+    val outline = NetstatColors.Outline
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(NetstatShapes.Chip)
             .drawBehind {
                 drawRoundRect(
-                    color = NetstatColors.Outline,
+                    color = outline,
                     cornerRadius = CornerRadius(8.dp.toPx()),
                     style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))),
                 )
@@ -1255,7 +939,7 @@ private fun AddTagChip(onClick: () -> Unit) {
 }
 
 @Composable
-private fun AddTagDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun AddTagDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
     // The dialog itself now survives a rotation, so the half-typed tag in it has to as well.
     var text by rememberSaveable { mutableStateOf("") }
     AlertDialog(
@@ -1278,26 +962,6 @@ private fun AddTagDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-@Composable
-private fun PillButton(text: String, filled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val bg = if (filled) NetstatColors.AccentContainer else Color.Transparent
-    val fg = if (filled) NetstatColors.OnAccentContainer else NetstatColors.Accent
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .clip(NetstatShapes.Screen)
-            .background(bg)
-            .then(
-                if (filled) Modifier
-                else Modifier.border(1.dp, NetstatColors.Outline, NetstatShapes.Screen)
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg)
-    }
-}
-
 private fun shortContentType(contentType: String): String {
     val ct = contentType.lowercase()
     return when {
@@ -1309,6 +973,39 @@ private fun shortContentType(contentType: String): String {
         "text" in ct -> "Text"
         else -> ct.substringAfter('/').substringBefore(';').take(12)
     }
+}
+
+/**
+ * The Security drill row (2y/2z/3a): the TLS verdict as a badge, version, cipher and host below.
+ * Nothing when the exchange was not over TLS. Shared with the WebSocket screen, whose handshake
+ * is stored as a response like any other.
+ */
+@Composable
+internal fun SecurityDrillRow(response: HttpResponseEntity, host: String?, onClick: () -> Unit) {
+    val tls = response.tlsVersion ?: return
+    val verdict = remember(response) { tlsStatusFor(response) }
+    val badgeLabel = when (verdict) {
+        TlsStatus.Secure -> "Valid"
+        TlsStatus.Expiring -> "Expires soon"
+        TlsStatus.Weak -> "Weak"
+        TlsStatus.Expired -> "Expired"
+    }
+    val badgeTone = when (verdict) {
+        TlsStatus.Secure -> NetstatColors.SecureGreen to NetstatColors.SecureContainer
+        TlsStatus.Expiring, TlsStatus.Weak -> RolePalette.Warn.content to RolePalette.Warn.container
+        TlsStatus.Expired -> NetstatColors.Error to NetstatColors.ErrorContainer
+    }
+    NetstatDrillRow(
+        icon = if (verdict == TlsStatus.Secure) Icons.Default.VerifiedUser else Icons.Default.Warning,
+        iconTint = badgeTone.first,
+        iconBg = badgeTone.second,
+        title = "Security",
+        badgeText = badgeLabel,
+        badgeContent = badgeTone.first,
+        badgeContainer = badgeTone.second,
+        subtitle = tlsSummary(tls, response.cipherSuite, host),
+        onClick = onClick,
+    )
 }
 
 /** Second-line preview for the Security drill: "TLS 1.3 · AES-128-GCM · host". */
@@ -1391,9 +1088,9 @@ private fun TransactionDetailInFlightPreview() = DetailPreview(DetailPreviewSamp
 @Composable
 private fun StatusStatCellPreview() {
     NetstatTheme {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatusStatCell(code = 200, status = "success", modifier = Modifier.weight(1f), onInfo = {})
-            StatusStatCell(code = 407, status = "success", modifier = Modifier.weight(1f), onInfo = {})
+        StatRow(Modifier.padding(12.dp)) { cell ->
+            StatusStatCell(code = 200, status = "success", modifier = cell, onInfo = {})
+            StatusStatCell(code = 407, status = "success", modifier = cell, onInfo = {})
         }
     }
 }
@@ -1403,31 +1100,12 @@ private fun StatusStatCellPreview() {
 private fun InFlightCellsPreview() {
     NetstatTheme {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                InFlightStatusCell(Modifier.weight(1f))
-                ElapsedCell(startedAt = System.currentTimeMillis() - 2_400L, modifier = Modifier.weight(1f))
+            StatRow { cell ->
+                InFlightStatusCell(cell)
+                ElapsedCell(startedAt = System.currentTimeMillis() - 2_400L, modifier = cell)
             }
             InFlightTimingCard(TransactionTimingEntity(transactionId = 7L, dnsMs = 12, tcpMs = 8, tlsMs = 24))
             PendingResponseCard()
-        }
-    }
-}
-
-/** The same phases, on a call whose process died in TTFB — same bar, nothing still coming. */
-@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
-@Composable
-private fun InterruptedTimingPreview() {
-    NetstatTheme {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            StateBanner(
-                tone = BannerTone.Warning,
-                title = "Interrupted",
-                subtitle = "The app closed while this was still running — capture ends here.",
-            )
-            InFlightTimingCard(
-                TransactionTimingEntity(transactionId = 7L, dnsMs = 12, tcpMs = 8, tlsMs = 24),
-                interrupted = true,
-            )
         }
     }
 }

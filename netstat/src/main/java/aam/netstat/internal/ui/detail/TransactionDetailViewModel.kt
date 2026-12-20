@@ -1,11 +1,13 @@
 package aam.netstat.internal.ui.detail
 
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.export.curlFor
 import aam.netstat.internal.data.db.GraphQlErrorCapture
 import aam.netstat.internal.data.db.GraphQlErrorSerializer
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.data.db.WebSocketDirectionStats
-import aam.netstat.internal.data.db.WebSocketFrameRecord
+import aam.netstat.internal.data.db.ConnectionMessageSummary
+import aam.netstat.internal.data.db.RateTick
 import aam.netstat.internal.export.HeaderParser
 import aam.netstat.internal.ui.detail.cookies.CookieParser
 import aam.netstat.internal.ui.detail.cookies.ParsedCookie
@@ -19,7 +21,6 @@ import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -59,14 +60,18 @@ internal class TransactionSections(
     val gqlErrors: List<GraphQlErrorCapture> = emptyList(),
     val certificates: List<CertificateInfo> = emptyList(),
 ) {
+    /** False until the row has been decoded: "no cookies" must not be said before looking. */
+    val loaded: Boolean get() = this !== EMPTY
+
     companion object {
         val EMPTY = TransactionSections()
     }
 }
 
 /**
- * The raw columns [sectionsOf] reads. A stream's row changes on every event; these rarely do, so
- * keying the parse on them keeps a live stream from re-decoding its own certificate chain.
+ * The raw columns [sectionsOf] reads. A row is re-emitted on every write to its
+ * tables; these rarely change, so keying the parse on them keeps a certificate chain from being
+ * decoded again each time.
  */
 private class SectionKey(detail: TransactionDetail) {
     val requestHeaders: String? = detail.request?.headers
@@ -102,7 +107,10 @@ internal class TransactionDetailViewModel @AssistedInject constructor(
     @Assisted private val transactionId: Long,
 ) : ViewModel() {
 
-    val detail: Flow<TransactionDetail?> = repository.getTransactionDetail(transactionId)
+    // This and the flows below hold their last value: a screen returned to has to be whole in its
+    // first frame, since that frame is already sliding in.
+    val detail: StateFlow<TransactionDetail?> = repository.getTransactionDetail(transactionId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _dialog = MutableStateFlow<DetailDialog?>(null)
     val dialog: StateFlow<DetailDialog?> = _dialog
@@ -145,12 +153,22 @@ internal class TransactionDetailViewModel @AssistedInject constructor(
         viewModelScope.launch(NonCancellable) { repository.deleteTransaction(transactionId) }
     }
 
-    /** WebSocket connection aggregates (used by the WebSocket connection screen). */
-    val webSocketStats: Flow<List<WebSocketDirectionStats>> = repository.getWebSocketStats(transactionId)
-    val webSocketFrames: Flow<List<WebSocketFrameRecord>> = repository.getWebSocketFrames(transactionId)
+    /**
+     * A connection's aggregates, for its screen and its analytics. All three are answered by the
+     * database — never the messages themselves, which a chatty socket has thousands of.
+     */
+    val webSocketStats: StateFlow<List<WebSocketDirectionStats>> = repository.getWebSocketStats(transactionId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val connectionSummary: StateFlow<ConnectionMessageSummary?> = repository.getConnectionSummary(transactionId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val messageRate: StateFlow<List<RateTick>> = repository.getMessageRate(transactionId, WS_RATE_WINDOW_MS)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun getBodyFile(ref: String) = repository.getBodyFile(ref)
-    fun getBodyBytes(ref: String) = repository.getBodyBytes(ref)
+    /** Builds the cURL command off the main thread — its body is a file — and hands it back on it. */
+    fun curl(onReady: (String?) -> Unit) {
+        viewModelScope.launch { onReady(repository.curlFor(transactionId)) }
+    }
 
     @AssistedFactory
     internal interface Factory {

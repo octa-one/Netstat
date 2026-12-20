@@ -24,6 +24,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- A second process, for the live-across-processes demo (MqttDemo.kt). -->
+        <service
+            android:name="aam.netstat.MqttDemoService"
+            android:exported="false"
+            android:process=":svc" />
     </application>
 
 </manifest>

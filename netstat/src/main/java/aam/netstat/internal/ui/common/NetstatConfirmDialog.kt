@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -69,19 +68,11 @@ private fun ConfirmCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
-            .background(NetstatColors.Screen)
+            .background(NetstatColors.SurfaceHigh)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(NetstatColors.ErrorContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = NetstatColors.Error, modifier = Modifier.size(22.dp))
-        }
+        IconTile(icon, tint = NetstatColors.Error, background = NetstatColors.ErrorContainer, size = IconTileSize.Hero)
         Text(title, style = NetstatType.Wordmark.copy(fontSize = 21.sp))
         Text(message, style = NetstatType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp))
         Row(
@@ -97,8 +88,8 @@ private fun ConfirmCard(
             )
             DialogButton(
                 text = confirmLabel,
-                textColor = Color.White,
-                background = NetstatColors.Error,
+                textColor = NetstatColors.OnErrorFill,
+                background = NetstatColors.ErrorFill,
                 onClick = onConfirm,
             )
         }

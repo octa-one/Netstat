@@ -120,6 +120,7 @@ internal object HttpCodeExplanations {
     )
 
     private fun classCauses(code: Int): List<String> = when (code) {
+        in 100..199 -> listOf("The server is reporting progress — the final response has not arrived yet.")
         in 300..399 -> listOf(
             "The server answered with a different location for the resource — follow `Location`.",
             "A redirect loop or a client that does not follow redirects leaves the call here.",
@@ -132,7 +133,8 @@ internal object HttpCodeExplanations {
             "The failure is on the server side; the same request may succeed later.",
             "Check the server logs for the request id carried by this response.",
         )
-        else -> listOf("The server is reporting progress — the final response has not arrived yet.")
+        // A success has nothing to explain, and the sheet leaves the section out.
+        else -> emptyList()
     }
 
     private val explanations: Map<Int, Explanation> = mapOf(

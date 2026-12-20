@@ -2,9 +2,14 @@ package aam.netstat.internal.ui.export
 
 import aam.netstat.internal.di.exportFactory
 import aam.netstat.internal.export.ExportFormat
+import aam.netstat.internal.ui.common.IconTile
+import aam.netstat.internal.ui.common.LocalNetstatSnackbar
 import aam.netstat.internal.ui.common.NetstatSheet
 import aam.netstat.internal.ui.common.formatSize
+import aam.netstat.internal.ui.common.rememberCopyAction
+import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.list.FilterState
+import aam.netstat.internal.ui.list.narrowsRows
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
@@ -20,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Notes
@@ -35,18 +39,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import okio.buffer
-import okio.sink
 import java.io.File
 
 /**
@@ -59,17 +58,33 @@ internal fun ExportSheet(
     transactionIds: List<Long>? = null,
     filterState: FilterState? = null,
     onDismiss: () -> Unit,
-    onExported: (String) -> Unit = {},
     viewModel: ExportViewModel = viewModel(factory = exportFactory()),
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val copy = rememberCopyAction()
+    val snackbar = LocalNetstatSnackbar.current
 
     LaunchedEffect(transactionIds, filterState) { viewModel.estimate(transactionIds, filterState) }
 
+    val close = {
+        viewModel.close()
+        onDismiss()
+    }
+    LaunchedEffect(viewModel.finished) {
+        val finished = viewModel.finished ?: return@LaunchedEffect
+        when (val outcome = finished.outcome) {
+            is ExportOutcome.Text -> copy(outcome.text)
+            is ExportOutcome.Saved -> shareFile(context, outcome.file, finished.format)
+            ExportOutcome.Nothing -> snackbar.show("Nothing here has a cURL command", showCheck = false)
+            ExportOutcome.Failed ->
+                snackbar.show("Export failed. The device may be out of space.", showCheck = false)
+        }
+        close()
+    }
+
     NetstatSheet(
         title = "Export",
-        onDismiss = onDismiss,
+        onDismiss = close,
         footer = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
@@ -79,29 +94,21 @@ internal fun ExportSheet(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    "${scopeLabel(transactionIds)} · opens the Android share sheet",
+                    "${scopeLabel(transactionIds, filterState)} · opens the Android share sheet",
                     style = NetstatType.Body.copy(fontSize = 12.sp, lineHeight = 17.sp, color = NetstatColors.TextMuted),
                 )
             }
         },
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxWidth().scrollEdge(scroll).verticalScroll(scroll).padding(bottom = 10.dp)) {
             ExportFormat.entries.forEach { format ->
                 ExportFormatRow(
                     format = format,
                     size = viewModel.sizes[format],
                     enabled = !viewModel.exporting,
                     onClick = {
-                        viewModel.export(transactionIds, filterState, format) { text ->
-                            if (format == ExportFormat.CURL) {
-                                clipboardManager.setText(AnnotatedString(text))
-                                onExported("cURL command copied")
-                            } else {
-                                shareText(context, text, format)
-                                onExported("${formatLabel(format)} exported")
-                            }
-                            onDismiss()
-                        }
+                        viewModel.export(transactionIds, filterState, format)
                     },
                 )
             }
@@ -124,20 +131,7 @@ private fun ExportFormatRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(NetstatColors.Card),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                formatIcon(format),
-                contentDescription = null,
-                tint = NetstatColors.TextSecondary,
-                modifier = Modifier.size(19.dp),
-            )
-        }
+        IconTile(formatIcon(format), tint = NetstatColors.TextSecondary, background = NetstatColors.Card)
         Column(Modifier.weight(1f)) {
             Text(formatLabel(format), style = NetstatType.CardTitle.copy(fontSize = 14.5.sp))
             Text(
@@ -166,7 +160,7 @@ private fun formatLabel(format: ExportFormat): String = when (format) {
 
 private fun formatDescription(format: ExportFormat): String = when (format) {
     ExportFormat.HAR -> "Opens in Chrome DevTools or Charles"
-    ExportFormat.CURL -> "Single command, copied to the clipboard"
+    ExportFormat.CURL -> "Ready to run, copied to the clipboard"
     ExportFormat.POSTMAN -> "Importable collection JSON"
     ExportFormat.PLAIN_TEXT -> "Human-readable transcript"
     ExportFormat.JSON -> "Raw transaction record"
@@ -180,18 +174,14 @@ private fun formatIcon(format: ExportFormat): ImageVector = when (format) {
     ExportFormat.JSON -> Icons.Default.DataObject
 }
 
-/** "This transaction" / "12 transactions" / "Filtered list" — the footer's scope note. */
-private fun scopeLabel(transactionIds: List<Long>?): String = when {
-    transactionIds == null -> "Filtered list"
+/** "This transaction" / "12 transactions" / "Whole list" / "Filtered list" — the footer's scope note. */
+private fun scopeLabel(transactionIds: List<Long>?, filterState: FilterState?): String = when {
+    transactionIds == null -> if (filterState == null || !filterState.narrowsRows()) "Whole list" else "Filtered list"
     transactionIds.size == 1 -> "This transaction"
     else -> "${transactionIds.size} transactions"
 }
 
-private fun shareText(context: Context, text: String, format: ExportFormat) {
-    val exportDir = File(context.cacheDir, "netstat_exports").apply { mkdirs() }
-    val file = File(exportDir, "netstat_export.${format.extension}")
-    file.sink().buffer().use { it.writeUtf8(text) }
-
+private fun shareFile(context: Context, file: File, format: ExportFormat) {
     val uri = FileProvider.getUriForFile(
         context,
         "${context.packageName}.netstat.fileprovider",

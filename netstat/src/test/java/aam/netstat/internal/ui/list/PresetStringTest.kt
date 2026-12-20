@@ -16,7 +16,7 @@ class PresetStringTest {
     @Test
     fun `writes the design's example`() {
         val filter = FilterState(
-            method = "POST",
+            methods = setOf("POST"),
             statusBuckets = setOf("4xx", "5xx"),
             includeTags = setOf("checkout"),
             minDuration = 500,
@@ -40,7 +40,7 @@ class PresetStringTest {
         assertTrue(result.isApplicable)
         assertEquals(
             FilterState(
-                method = "POST",
+                methods = setOf("POST"),
                 statusBuckets = setOf("4xx", "5xx"),
                 includeTags = setOf("checkout"),
                 minDuration = 500,
@@ -64,7 +64,7 @@ class PresetStringTest {
     @Test
     fun `round-trips every field a preset can hold`() {
         val filter = FilterState(
-            method = "PATCH",
+            methods = setOf("PATCH"),
             statusCodeRange = 404..404,
             minDuration = 250,
             maxDuration = 2_000,
@@ -74,10 +74,9 @@ class PresetStringTest {
             pathContains = "/v2/checkout",
             includeTags = setOf("checkout", "write"),
             excludeTags = setOf("noisy"),
-            contentType = "application/json",
-            hasError = true,
-            kind = "graphql",
-            operationName = "FeedItems",
+            contentTypes = setOf("application/json", "xml"),
+            kinds = setOf("graphql", "mqtt"),
+            operationNames = setOf("FeedItems", "a,b"),
         )
         val parsed = parsePresetString(filter.toPresetString("Everything"))
         assertEquals("Everything", parsed.name)
@@ -266,7 +265,7 @@ class PresetStringTest {
     fun `whitespace and a trailing separator are tolerated`() {
         val result = parsePresetString(" netstat:1; method=POST ; tag=checkout; ")
         assertTrue(result.problems.toString(), result.problems.isEmpty())
-        assertEquals(FilterState(method = "POST", includeTags = setOf("checkout")), result.filter)
+        assertEquals(FilterState(methods = setOf("POST"), includeTags = setOf("checkout")), result.filter)
     }
 
     @Test
@@ -279,9 +278,9 @@ class PresetStringTest {
     @Test
     fun `case is normalised where it does not matter`() {
         val f = parsePresetString("NETSTAT:1;METHOD=post;Status=4XX;PROTOCOL=GraphQL").filter
-        assertEquals("POST", f.method)
+        assertEquals(setOf("POST"), f.methods)
         assertEquals(setOf("4xx"), f.statusBuckets)
-        assertEquals("graphql", f.kind)
+        assertEquals(setOf("graphql"), f.kinds)
     }
 
     @Test
@@ -300,7 +299,7 @@ class PresetStringTest {
         val bare = parseConfiguredPreset("method=POST;status=5xx;path=/checkout")
         assertTrue(bare.problems.toString(), bare.problems.isEmpty())
         assertEquals(
-            FilterState(method = "POST", statusBuckets = setOf("5xx"), pathContains = "/checkout"),
+            FilterState(methods = setOf("POST"), statusBuckets = setOf("5xx"), pathContains = "/checkout"),
             bare.filter,
         )
         // A full string still reads the same, so a value pasted out of the Share sheet can be
@@ -323,5 +322,114 @@ class PresetStringTest {
         assertTrue(parsed.problems.isEmpty())
         // Nothing to apply — the sheet has no reason to offer an import.
         assertFalse(parsed.isApplicable)
+    }
+
+    @Test
+    fun `a mute travels in the preset string and comes back the same`() {
+        val filter = FilterState(
+            methods = setOf("GET"),
+            // A comma inside a path must stay one key, not split into two at the comma.
+            mutedConnections = setOf("echo.websocket.org/", "api.example.com/ws/a,b"),
+            mutedMessages = setOf("ka", "heartbeat"),
+        )
+        val string = filter.toPresetString()
+        assertEquals(
+            "netstat:1;method=GET;-conn=api.example.com/ws/a%2Cb,echo.websocket.org/;-msg=heartbeat,ka",
+            string,
+        )
+        val parsed = parsePresetString(string)
+        assertTrue(parsed.problems.toString(), parsed.problems.isEmpty())
+        assertEquals(filter, parsed.filter)
+    }
+
+    @Test
+    fun `a preset holding only mutes is still a preset`() {
+        val parsed = parsePresetString("netstat:1;-msg=ka")
+        assertTrue(parsed.isApplicable)
+        assertEquals(listOf("-msg: ka"), parsed.applied)
+    }
+
+    @Test
+    fun `a muted name travels in the preset string, topic characters included`() {
+        // MQTT topics carry '/', wildcards and anything else a publisher chose, commas too.
+        val filter = FilterState(mutedNames = setOf("OnPrice", "sensors/+/temp", "a,b#", "100% done"))
+        val string = filter.toPresetString()
+        assertTrue(string, string.contains(";-name="))
+        val parsed = parsePresetString(string)
+        assertTrue(parsed.problems.toString(), parsed.problems.isEmpty())
+        assertEquals(filter, parsed.filter)
+    }
+
+    @Test
+    fun `a connection protocol is a protocol filter, in any case`() {
+        val result = parsePresetString("netstat:1;protocol=MQTT")
+        assertTrue(result.errors.toString(), result.errors.isEmpty())
+        assertEquals(setOf("mqtt"), result.filter.kinds)
+        assertEquals("netstat:1;protocol=mqtt", result.filter.toPresetString())
+        assertEquals(setOf("websocket"), parsePresetString("netstat:1;protocol=websocket").filter.kinds)
+        assertEquals(setOf("socket.io"), parsePresetString("netstat:1;protocol=socket.io").filter.kinds)
+        assertEquals(setOf("graphql"), parsePresetString("netstat:1;protocol=graphql").filter.kinds)
+    }
+
+    @Test
+    fun `any protocol a connection can be stored under survives the round trip`() {
+        for (protocol in listOf("grpc/stream", "mqtt 5", "socket.io", "a;b=c")) {
+            val written = FilterState(kinds = setOf(protocol)).toPresetString()
+            val read = parsePresetString(written)
+            assertTrue("$written: ${read.errors}", read.errors.isEmpty())
+            assertEquals(written, setOf(protocol), read.filter.kinds)
+        }
+        assertEquals(setOf("mqtt"), parsePresetString("netstat:1;protocol=+MQTT+").filter.kinds)
+    }
+
+    @Test
+    fun `a protocol that names nothing is an error`() {
+        val result = parsePresetString("netstat:1;protocol=+")
+        assertFalse(result.isApplicable)
+        assertTrue(result.errors.single().message.startsWith("protocol=+ names no protocol"))
+    }
+
+    @Test
+    fun `every key of a set enumerates in one clause`() {
+        val filter = FilterState(methods = setOf("POST", "GET"), kinds = setOf("mqtt", "graphql"))
+        assertEquals("netstat:1;protocol=graphql,mqtt;method=GET,POST", filter.toPresetString())
+        assertEquals(filter, parsePresetString(filter.toPresetString()).filter)
+
+        val text = "netstat:1;method=GET,PO5T"
+        val error = parsePresetString(text).errors.single()
+        assertEquals("PO5T", text.substring(error.span.first, error.span.last + 1))
+    }
+
+    @Test
+    fun `errors only reads as the status buckets, whatever the order`() {
+        fun read(clauses: String) = parsePresetString("netstat:1;$clauses")
+        assertEquals(setOf("4xx", "5xx", "failed"), read("error=true").filter.statusBuckets)
+        assertEquals(listOf("errors only"), read("error=true").applied)
+        assertEquals(setOf("2xx", "3xx"), read("error=false").filter.statusBuckets)
+        assertEquals(setOf("5xx"), read("error=true;status=2xx,5xx").filter.statusBuckets)
+        assertEquals(400..450, read("status=300-450;error=true").filter.statusCodeRange)
+        assertFalse(read("status=2xx;error=true").isApplicable)
+    }
+
+    @Test
+    fun `a preset saved when a filter held one value still loads`() {
+        val old = """{"method":"POST","contentType":"json","hasError":true,"kind":"graphql","operationName":"Feed"}"""
+        val filter = filterFromJson(old)
+        assertEquals(
+            FilterState(
+                methods = setOf("POST"), contentTypes = setOf("json"), kinds = setOf("graphql"),
+                operationNames = setOf("Feed"), statusBuckets = ERROR_BUCKETS,
+            ),
+            filter,
+        )
+        val several = filter.copy(methods = setOf("GET", "POST"))
+        assertEquals(several, filterFromJson(several.toJson()))
+    }
+
+    @Test
+    fun `another protocol drops the operation, which only GraphQL has`() {
+        val filter = FilterState(kinds = setOf("graphql"), operationNames = setOf("Feed"))
+        assertEquals(FilterState(kinds = setOf("graphql", "mqtt")), filter.withKindToggled("mqtt"))
+        assertEquals(FilterState(), filter.withKindToggled("graphql"))
     }
 }

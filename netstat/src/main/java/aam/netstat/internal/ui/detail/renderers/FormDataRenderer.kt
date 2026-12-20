@@ -2,11 +2,19 @@ package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
-import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.CardHeaderDivider
 import aam.netstat.internal.ui.common.KeyValueRow
+import aam.netstat.internal.ui.common.NetstatDivider
 import aam.netstat.internal.ui.common.REDACTION_SENTINEL
-import aam.netstat.internal.ui.detail.BodySearchOptions
-import aam.netstat.internal.ui.detail.searchCount
+import aam.netstat.internal.ui.common.scrollEdge
+import aam.netstat.internal.ui.detail.BodyDocuments
+import aam.netstat.internal.ui.detail.BodyLoading
+import aam.netstat.internal.ui.detail.BodyViewState
+import aam.netstat.internal.ui.detail.clipped
+import aam.netstat.internal.ui.detail.hitsByItem
+import aam.netstat.internal.ui.detail.hitsOnScreen
+import aam.netstat.internal.ui.detail.rememberBodyDocuments
+import aam.netstat.internal.ui.detail.rememberBodyViewState
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import androidx.compose.foundation.background
@@ -19,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -37,6 +44,8 @@ internal class FormField(
     val redacted: Boolean,
 )
 
+internal class FormFields(val fields: List<FormField>)
+
 internal class FormDataRenderer : BodyRenderer {
     override fun canRender(contentType: String, body: ByteArray): Boolean {
         return contentType.contains("x-www-form-urlencoded", ignoreCase = true)
@@ -44,7 +53,7 @@ internal class FormDataRenderer : BodyRenderer {
 
     @Composable
     override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
-        FormDataBody(body = body, params = params, modifier = modifier)
+        FormDataBody(body, rememberBodyViewState(params), rememberBodyDocuments(), modifier)
     }
 }
 
@@ -57,35 +66,27 @@ internal class FormDataRenderer : BodyRenderer {
 @Composable
 internal fun FormDataBody(
     body: ByteArray,
-    params: RenderParams,
+    state: BodyViewState,
+    documents: BodyDocuments,
     modifier: Modifier = Modifier,
-    options: BodySearchOptions = BodySearchOptions(),
-    currentMatchIndex: Int = 0,
-    onMatchesChanged: (Int) -> Unit = {},
     bottomInset: Dp = 0.dp,
 ) {
-    val fields = remember(body) { parseFormData(String(body, Charsets.UTF_8)) }
-    val query = params.searchQuery
+    LaunchedEffect(body) { documents.form.load(body) { FormFields(parseFormData(String(body, Charsets.UTF_8))) } }
+    val document = documents.form.value
+    if (document == null) {
+        BodyLoading(modifier)
+        return
+    }
+    val fields = document.fields
 
-    // One entry per occurrence (row index repeated), so the counter reads hits, not rows.
-    val matchRows = remember(fields, query, options) {
-        if (query.isNullOrBlank()) {
-            emptyList()
-        } else {
-            buildList {
-                fields.forEachIndexed { i, field ->
-                    val hits = searchCount(field.key, query, options) +
-                        if (field.redacted) 0 else searchCount(field.value, query, options)
-                    repeat(hits) { add(i) }
-                }
-            }
+    val listState = rememberLazyListState()
+    val hits = documents.search.hitsOnScreen(document, state, listState) { rangesIn ->
+        hitsByItem(fields.size) { i ->
+            val field = fields[i]
+            rangesIn(field.key).size + if (field.redacted) 0 else rangesIn(field.value).size
         }
     }
-    LaunchedEffect(matchRows) { onMatchesChanged(matchRows.size) }
-
-    val currentRow = matchRows.getOrNull(currentMatchIndex)
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentRow) { currentRow?.let { listState.animateScrollToItem(it) } }
+    val currentRow = hits?.items?.getOrNull(state.currentMatchIndex)
 
     // Own the code surface: the design's rows carry their own hairlines, so unlike the code views
     // there is no 10dp inset between the card chrome and the first row.
@@ -93,15 +94,17 @@ internal fun FormDataBody(
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(bottom = bottomInset),
-            modifier = modifier.fillMaxSize().background(NetstatColors.Screen),
+            // The first row carries the rule under the chrome, and takes it along when it scrolls.
+            modifier = modifier.fillMaxSize().background(NetstatColors.CodeSurface).scrollEdge(listState),
         ) {
             itemsIndexed(fields) { index, field ->
-                CardRowDivider()
+                // The screen's chrome is this list's header, so the first rule closes it off.
+                if (index == 0) CardHeaderDivider() else NetstatDivider()
                 KeyValueRow(
-                    name = field.key,
+                    name = field.key.clipped(),
                     // KeyValueRow masks the sentinel itself, so hand it over rather than the
                     // decoded text (percent-decoding leaves the sentinel intact, but not by rule).
-                    value = if (field.redacted) REDACTION_SENTINEL else field.value,
+                    value = if (field.redacted) REDACTION_SENTINEL else field.value.clipped(),
                     tags = if (field.decoded) listOf("decoded") else emptyList(),
                     modifier = if (index == currentRow) {
                         Modifier.background(NetstatColors.CurrentMatchRow)
@@ -143,7 +146,8 @@ private fun FormDataRendererPreview() {
             FormDataBody(
                 body = "username=ada%40example.com&password=**&remember=true&redirect=%2Faccount%2Foverview"
                     .toByteArray(),
-                params = RenderParams(),
+                state = rememberBodyViewState(),
+                documents = rememberBodyDocuments(),
             )
         }
     }

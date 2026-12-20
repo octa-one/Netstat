@@ -2,6 +2,8 @@ package aam.netstat.internal.ui.detail.json
 
 import aam.netstat.internal.ui.theme.CodeSyntax
 import aam.netstat.internal.ui.theme.NetstatColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -18,39 +20,35 @@ internal data class SyntaxColors(
     /** Faint colour for the collapsed-node summary ("… N more items"). */
     val muted: Color,
 ) {
-    companion object {
-        /** The design's JSON sample palette, straight off the [CodeSyntax] tokens. */
-        val Light = SyntaxColors(
-            key = CodeSyntax.Key,
-            string = CodeSyntax.StringVal,
-            number = CodeSyntax.Number,
-            boolean_ = CodeSyntax.Bool,
-            null_ = CodeSyntax.NullVal,
-            brace = CodeSyntax.Punct,
-            muted = NetstatColors.TextFaint,
-        )
-        val Dark = SyntaxColors(
-            key = Color(0xFFCE93D8),
-            string = Color(0xFFA5D6A7),
-            number = Color(0xFF90CAF9),
-            boolean_ = Color(0xFFFFCC80),
-            null_ = Color(0xFFBDBDBD),
-            brace = Color(0xFFE0E0E0),
-            muted = NetstatColors.TextFaint,
-        )
-    }
 }
+
+/**
+ * The JSON sample palette, straight off the [CodeSyntax] tokens — which already carry the theme's
+ * variant, so the viewer no longer picks between a light and a dark set of its own.
+ */
+@Composable
+@ReadOnlyComposable
+internal fun syntaxColors(): SyntaxColors = SyntaxColors(
+    key = CodeSyntax.Key,
+    string = CodeSyntax.StringVal,
+    number = CodeSyntax.Number,
+    boolean_ = CodeSyntax.Bool,
+    null_ = CodeSyntax.NullVal,
+    brace = CodeSyntax.Punct,
+    muted = NetstatColors.TextFaint,
+)
 
 /**
  * Walks the tree into the ordered list of lines the viewer shows.
  *
- * Cheap on purpose: it allocates a descriptor and one path string per line and touches no text, so
- * the full re-walk that every expand / collapse triggers stays proportional to the line count
- * rather than to the size of the document's text.
+ * Cheap on purpose: it allocates one descriptor per line, touches no text and builds no keys — the
+ * nodes were stamped with their [JsonNode.id] when they were parsed — so the full re-walk that
+ * every expand / collapse triggers stays proportional to the line count rather than to the size of
+ * the document's text.
  */
-internal fun flattenJson(node: JsonNode, collapsed: Set<String>): List<JsonLine> {
+internal fun flattenJson(node: JsonNode, collapsed: Set<Int>): List<JsonLine> {
     val lines = mutableListOf<JsonLine>()
-    emitValue(key = null, node = node, depth = 0, path = "$", collapsed = collapsed, lines = lines, trailingComma = false)
+    emitValue(key = null, node = node, depth = 0, collapsed = collapsed, lines = lines, trailingComma = false)
     return lines
 }
 
@@ -59,8 +57,7 @@ private fun emitValue(
     key: String?,
     node: JsonNode,
     depth: Int,
-    path: String,
-    collapsed: Set<String>,
+    collapsed: Set<Int>,
     lines: MutableList<JsonLine>,
     trailingComma: Boolean,
 ) {
@@ -72,7 +69,7 @@ private fun emitValue(
     if (children == null) {
         lines += JsonLine(
             depth = depth,
-            path = path,
+            nodeId = node.id,
             kind = JsonLine.Kind.Value,
             key = key,
             value = node,
@@ -82,10 +79,10 @@ private fun emitValue(
     }
 
     val isObject = node is JsonNode.ObjectNode
-    if (path in collapsed) {
+    if (node.id in collapsed) {
         lines += JsonLine(
             depth = depth,
-            path = path,
+            nodeId = node.id,
             kind = JsonLine.Kind.Collapsed,
             key = key,
             childCount = children.size,
@@ -97,7 +94,7 @@ private fun emitValue(
 
     lines += JsonLine(
         depth = depth,
-        path = path,
+        nodeId = node.id,
         kind = JsonLine.Kind.Open,
         key = key,
         childCount = children.size,
@@ -105,12 +102,11 @@ private fun emitValue(
     )
     children.forEachIndexed { i, (childKey, childValue) ->
         val comma = i < children.size - 1
-        val childPath = if (isObject) "$path.$childKey" else "$path[$i]"
-        emitValue(if (isObject) childKey else null, childValue, depth + 1, childPath, collapsed, lines, comma)
+        emitValue(if (isObject) childKey else null, childValue, depth + 1, collapsed, lines, comma)
     }
     lines += JsonLine(
         depth = depth,
-        path = path,
+        nodeId = node.id,
         kind = JsonLine.Kind.Close,
         trailingComma = trailingComma,
         isObject = isObject,
@@ -156,7 +152,7 @@ private fun valueToken(node: JsonNode?): Pair<String, Role> = when (node) {
     // The lexeme, not a re-formatted number — see JsonNode.NumberNode.
     is JsonNode.NumberNode -> node.raw to Role.Number
     is JsonNode.BooleanNode -> node.value.toString() to Role.Bool
-    JsonNode.NullNode -> "null" to Role.Null
+    is JsonNode.NullNode -> "null" to Role.Null
     else -> "" to Role.Punct
 }
 

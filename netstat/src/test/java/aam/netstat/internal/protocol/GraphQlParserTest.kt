@@ -160,4 +160,48 @@ class GraphQlParserTest {
         assertNull(GraphQlParser.parseWsMessage("plain text"))
         assertNull(GraphQlParser.parseWsMessage(null))
     }
+
+    @Test
+    fun `a large frame keeps its envelope however big its payload`() {
+        val data = "x".repeat(300_000)
+        val message = GraphQlParser.parseWsEnvelope("""{"id":"7","type":"next","payload":{"data":{"blob":"$data"}}}""")
+        assertEquals("next", message?.type)
+        assertEquals("7", message?.id)
+    }
+
+    @Test
+    fun `a frame cut short by the capture cap still has its envelope`() {
+        val rows = (1..2_000).joinToString(",")
+        val whole = """{"type":"next","id":"3","payload":{"data":{"rows":[$rows]}}}"""
+        val cut = whole.substring(0, 4_000)
+        assertNull(GraphQlParser.parseWsMessage(cut))
+        val message = GraphQlParser.parseWsEnvelope(cut)
+        assertEquals("next", message?.type)
+        assertEquals("3", message?.id)
+    }
+
+    @Test
+    fun `the envelope scan finds fields written after the payload`() {
+        val payload = "y".repeat(100_000)
+        val message = GraphQlParser.parseWsEnvelope("""{"payload":{"data":"$payload"},"id":"9","type":"next"}""")
+        assertEquals("next", message?.type)
+        assertEquals("9", message?.id)
+    }
+
+    @Test
+    fun `a large frame of some other protocol is not taken for graphql-ws`() {
+        val big = "z".repeat(100_000)
+        assertNull(GraphQlParser.parseWsEnvelope("""{"type":"chat.message","id":"1","text":"$big"}"""))
+        assertNull(GraphQlParser.parseWsEnvelope("""{"event":"tick","data":"$big"}"""))
+        assertNull(GraphQlParser.parseWsEnvelope("[1,2,3]"))
+    }
+
+    @Test
+    fun `a small frame is read whole, with its operation name`() {
+        val message = GraphQlParser.parseWsEnvelope(
+            """{"id":"1","type":"subscribe","payload":{"query":"subscription OnPrice { price }"}}""",
+        )
+        assertEquals("subscribe", message?.type)
+        assertEquals("OnPrice", message?.operationName)
+    }
 }

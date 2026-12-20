@@ -2,6 +2,8 @@ package aam.netstat.internal.protocol
 
 import aam.netstat.internal.protocol.GraphQlParser.parseRequest
 import aam.netstat.internal.ui.detail.json.JsonNode
+import com.squareup.moshi.JsonReader
+import okio.Buffer
 
 /**
  * GraphQL is not a transport — it is a convention layered on ordinary HTTP POSTs and on WebSocket
@@ -13,6 +15,9 @@ internal object GraphQlParser {
 
     /** Bodies above this never get parsed for operation metadata — the list must stay cheap. */
     const val MAX_INSPECT_BYTES = 512 * 1024L
+
+    /** Past this, a captured frame is scanned for its envelope rather than parsed into a tree. */
+    const val WS_TREE_LIMIT = 64 * 1024
 
     private val OPERATION_RE = Regex("""\b(query|mutation|subscription)\s+([_A-Za-z][_0-9A-Za-z]*)""")
     private val ANONYMOUS_RE = Regex("""^\s*\{""")
@@ -108,15 +113,21 @@ internal object GraphQlParser {
      * empty list means "parsed, no errors", null means "we never looked", and only the first may be
      * rendered as a clean result.
      */
-    fun parseErrors(body: ByteArray?): List<Error>? {
+    fun parseErrors(body: ByteArray?): List<Error>? = parseOutcome(body)?.errors
+
+    /** What a response carried: its [errors], and whether there was `data` (not null) beside them. */
+    class Outcome(val errors: List<Error>, val hasData: Boolean)
+
+    fun parseOutcome(body: ByteArray?): Outcome? {
         if (body == null || body.isEmpty()) return null
         val root = runCatching { JsonNode.parse(body) }.getOrNull() as? JsonNode.ObjectNode ?: return null
         // A GraphQL response carries `data`, `errors` or both, and nothing else at the top level.
         val data = root.field("data")
         val errors = root.field("errors")
         if (data == null && errors == null) return null
-        val list = (errors as? JsonNode.ArrayNode)?.elements ?: return emptyList()
-        return list.mapNotNull { entry ->
+        val hasData = data != null && data !is JsonNode.NullNode
+        val list = (errors as? JsonNode.ArrayNode)?.elements ?: return Outcome(emptyList(), hasData)
+        val parsed = list.mapNotNull { entry ->
             val obj = entry as? JsonNode.ObjectNode ?: return@mapNotNull null
             val message = (obj.field("message") as? JsonNode.StringNode)?.value ?: return@mapNotNull null
             Error(
@@ -139,6 +150,7 @@ internal object GraphQlParser {
                     },
             )
         }
+        return Outcome(parsed, hasData)
     }
 
     /**
@@ -163,6 +175,47 @@ internal object GraphQlParser {
         if (payload == null || payload.length < 2 || payload.first() != '{') return null
         val root = runCatching { JsonNode.parse(payload.toByteArray(Charsets.UTF_8)) }
             .getOrNull() as? JsonNode.ObjectNode ?: return null
+        return wsMessageOf(root)
+    }
+
+    /**
+     * The envelope of a captured frame, for labelling it as it is stored. [parseWsMessage] reads a
+     * preview, which an 8 KB cut leaves as broken JSON on any large `next` result — that frame lost
+     * its label and name. This reads the whole captured text instead: a tree up to
+     * [WS_TREE_LIMIT], and past it, or when the text does not parse (cut at `maxBodySize`), a
+     * streaming scan for the top-level `type` and `id` that stops once it has both. The scan never
+     * builds the payload, so a large frame costs the writer a pass over its first bytes, not a tree;
+     * its name comes from the `subscribe` that shares its id.
+     */
+    fun parseWsEnvelope(text: String): WsMessage? {
+        if (text.length < 2 || text.first() != '{') return null
+        if (text.length <= WS_TREE_LIMIT) {
+            val root = runCatching { JsonNode.parse(text.toByteArray(Charsets.UTF_8)) }.getOrNull()
+            if (root != null) return (root as? JsonNode.ObjectNode)?.let(::wsMessageOf)
+        }
+        return scanWsEnvelope(text)
+    }
+
+    private fun scanWsEnvelope(text: String): WsMessage? = runCatching {
+        JsonReader.of(Buffer().writeUtf8(text)).use { reader ->
+            var type: String? = null
+            var id: String? = null
+            reader.beginObject()
+            while ((type == null || id == null) && reader.hasNext()) {
+                when (reader.nextName()) {
+                    "type" -> type = reader.stringOrSkip()
+                    "id" -> id = reader.stringOrSkip()
+                    else -> reader.skipValue()
+                }
+            }
+            type?.takeIf { it in WS_MESSAGE_TYPES }?.let { WsMessage(it, id, operationName = null, preview = null) }
+        }
+    }.getOrNull()
+
+    private fun JsonReader.stringOrSkip(): String? =
+        if (peek() == JsonReader.Token.STRING) nextString() else null.also { skipValue() }
+
+    private fun wsMessageOf(root: JsonNode.ObjectNode): WsMessage? {
         val type = (root.field("type") as? JsonNode.StringNode)?.value ?: return null
         if (type !in WS_MESSAGE_TYPES) return null
         val id = (root.field("id") as? JsonNode.StringNode)?.value
@@ -233,7 +286,7 @@ internal object GraphQlParser {
         is JsonNode.StringNode -> value
         is JsonNode.NumberNode -> raw
         is JsonNode.BooleanNode -> value.toString()
-        JsonNode.NullNode -> "null"
+        is JsonNode.NullNode -> "null"
         is JsonNode.ArrayNode -> elements.joinToString(", ", "[", "]") { it.renderQuoted() }
         is JsonNode.ObjectNode -> entries.joinToString(", ", "{", "}") { (k, v) -> "\"$k\": ${v.renderQuoted()}" }
     }

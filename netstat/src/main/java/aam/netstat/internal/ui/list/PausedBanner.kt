@@ -1,5 +1,6 @@
 package aam.netstat.internal.ui.list
 
+import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -38,8 +39,7 @@ internal fun PausedBanner(onResume: () -> Unit, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.NoticeGrey)
+            .netstatCardSurface(NetstatColors.NoticeGrey)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -75,7 +75,7 @@ internal fun PausedBanner(onResume: () -> Unit, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(7.dp))
             Text(
                 "Resume",
-                style = NetstatType.Chip.copy(fontSize = 13.sp, color = NetstatColors.OnAccentContainer),
+                style = NetstatType.Action.copy(fontSize = 13.sp, color = NetstatColors.OnAccentContainer),
             )
         }
     }

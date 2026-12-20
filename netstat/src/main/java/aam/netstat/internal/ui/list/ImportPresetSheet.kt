@@ -1,9 +1,14 @@
 package aam.netstat.internal.ui.list
 
+import aam.netstat.internal.ui.common.CardActionPadding
+import aam.netstat.internal.ui.common.CardInset
+import aam.netstat.internal.ui.common.NetstatCard
 import aam.netstat.internal.ui.common.NetstatFilledButton
 import aam.netstat.internal.ui.common.NetstatSheet
 import aam.netstat.internal.ui.common.NetstatTonalButton
 import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.netstatCardSurface
+import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.theme.MonoFamily
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -43,9 +49,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -53,6 +59,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
@@ -105,10 +112,12 @@ internal fun ImportPresetSheet(
     }
 
     NetstatSheet(title = "Import preset", onDismiss = onDismiss) {
+        val scroll = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .scrollEdge(scroll)
+                .verticalScroll(scroll)
                 .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -186,14 +195,17 @@ private fun PresetStringField(
     focusRequester: FocusRequester,
 ) {
     val borderColor = if (errorSpans.isEmpty()) NetstatColors.Accent else NetstatColors.Error
-    val transformation = remember(errorSpans) { ErrorSpanTransformation(errorSpans) }
+    val errorTint = NetstatColors.Error
+    val errorBlock = NetstatColors.ErrorBlock
+    val transformation = remember(errorSpans, errorTint, errorBlock) {
+        ErrorSpanTransformation(errorSpans, errorTint, errorBlock)
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.Screen)
+            .netstatCardSurface(NetstatColors.Screen)
             .border(2.dp, borderColor, NetstatShapes.Card)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(CardActionPadding),
     ) {
         BasicTextField(
             value = value,
@@ -221,9 +233,13 @@ private fun PresetStringField(
 }
 
 /** Spans are byte-for-byte offsets into the same text, so the mapping stays the identity. */
-private class ErrorSpanTransformation(private val spans: List<IntRange>) : VisualTransformation {
+private class ErrorSpanTransformation(
+    private val spans: List<IntRange>,
+    private val tint: Color,
+    private val background: Color,
+) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        if (spans.isEmpty()) return TransformedText(text, androidx.compose.ui.text.input.OffsetMapping.Identity)
+        if (spans.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
         val annotated = buildAnnotatedString {
             append(text.text)
             spans.forEach { span ->
@@ -232,8 +248,8 @@ private class ErrorSpanTransformation(private val spans: List<IntRange>) : Visua
                 if (end > start) {
                     addStyle(
                         SpanStyle(
-                            color = NetstatColors.Error,
-                            background = NetstatColors.ErrorBlock,
+                            color = tint,
+                            background = background,
                             textDecoration = TextDecoration.Underline,
                         ),
                         start,
@@ -242,7 +258,7 @@ private class ErrorSpanTransformation(private val spans: List<IntRange>) : Visua
                 }
             }
         }
-        return TransformedText(annotated, androidx.compose.ui.text.input.OffsetMapping.Identity)
+        return TransformedText(annotated, OffsetMapping.Identity)
     }
 }
 
@@ -256,10 +272,9 @@ private fun EmptyImportHint(onPaste: () -> Unit) {
         )
         Row(
             modifier = Modifier
-                .clip(NetstatShapes.Card)
-                .background(NetstatColors.Card)
+                .netstatCardSurface()
                 .clickable(onClick = onPaste)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = CardInset, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
@@ -303,8 +318,7 @@ private fun WarningCard(problem: PresetProblem) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.WarningRowBg)
+            .netstatCardSurface(NetstatColors.WarningRowBg)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
@@ -328,12 +342,8 @@ private fun WarningCard(problem: PresetProblem) {
 @Composable
 private fun ParseResultCard(result: PresetImport, matches: Int?, capturedCount: Int) {
     val clean = result.problems.isEmpty()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.Card)
-            .padding(14.dp),
+    NetstatCard(
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         if (clean) {
@@ -388,7 +398,9 @@ private fun ParseResultCard(result: PresetImport, matches: Int?, capturedCount: 
     }
 }
 
-private val ERROR_CHIP = RoleColors(NetstatColors.Error, NetstatColors.ErrorBlock)
+private val ERROR_CHIP: RoleColors
+    @Composable @ReadOnlyComposable
+    get() = RoleColors(NetstatColors.Error, NetstatColors.ErrorBlock)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -404,8 +416,6 @@ private fun ClauseChips(chips: List<Pair<String, RoleColors>>, struck: Boolean) 
                 fontSize = 11.5.sp,
                 horizontal = 10.dp,
                 vertical = 4.dp,
-                radius = 8.dp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 textDecoration = if (struck) TextDecoration.LineThrough else null,
             )
         }

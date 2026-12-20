@@ -5,10 +5,12 @@ import aam.netstat.internal.ui.list.FilterPresets
 import aam.netstat.internal.ui.list.PresetStore
 import aam.netstat.internal.util.NetstatJson
 import android.content.Context
+import android.util.Log
 import androidx.room.Room
 import com.squareup.moshi.Moshi
 import dagger.Module
 import dagger.Provides
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,11 +28,19 @@ internal object NetstatModule {
             "netstat-db",
         )
             .fallbackToDestructiveMigration(dropAllTables = true)
+            // Netstat.init runs in every process of the app, and a connection is as likely to live
+            // in a `:service` process as in the one showing the inspector. Without this a list open
+            // in one process never hears about another's writes.
+            .enableMultiInstanceInvalidation()
             .build()
 
     @Provides
     @Singleton
-    fun provideIoScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    fun provideIoScope(): CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            // Without a handler an exception in any capture coroutine is the app's crash.
+            CoroutineExceptionHandler { _, error -> Log.w("Netstat", "A capture task failed", error) },
+    )
 
     /** The SharedPreferences-backed presets; [PresetsController] holds the rules over them. */
     @Provides

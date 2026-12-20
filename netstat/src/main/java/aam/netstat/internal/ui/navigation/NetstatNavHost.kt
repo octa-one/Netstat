@@ -5,15 +5,22 @@ import aam.netstat.internal.ui.detail.BodyDetailScreen
 import aam.netstat.internal.ui.detail.QueryParamsScreen
 import aam.netstat.internal.ui.detail.TransactionDetailScreen
 import aam.netstat.internal.ui.detail.WebSocketAnalyticsScreen
-import aam.netstat.internal.ui.detail.WebSocketConnectionScreen
+import aam.netstat.internal.ui.detail.ConnectionScreen
 import aam.netstat.internal.ui.detail.WebSocketFrameDetailScreen
 import aam.netstat.internal.ui.detail.cookies.CookieViewerScreen
 import aam.netstat.internal.ui.detail.tls.CertificateDetailScreen
 import aam.netstat.internal.ui.detail.tls.TlsDetailScreen
 import aam.netstat.internal.ui.list.TransactionListScreen
+import aam.netstat.internal.ui.theme.NetstatColors
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -32,7 +39,19 @@ internal fun NetstatNavHost(
 ) {
     val navController = rememberNavController()
     NetstatSnackbarScope {
-    NavHost(navController, startDestination = "list") {
+    NavHost(
+        navController,
+        startDestination = "list",
+        modifier = Modifier.background(NetstatColors.Screen),
+        enterTransition = { slideIntoContainer(SlideDirection.Start, PageOpen) },
+        exitTransition = { slideOutOfContainer(SlideDirection.Start, PageOpen) },
+        popEnterTransition = { slideIntoContainer(SlideDirection.End, PageSlide) },
+        popExitTransition = { slideOutOfContainer(SlideDirection.End, PageSlide) },
+        // The back gesture drags the same movement. Left out, it is the library's own: the page
+        // shrinks and the one under it fades in.
+        predictivePopEnterTransition = { slideIntoContainer(SlideDirection.End, PageSlide) },
+        predictivePopExitTransition = { slideOutOfContainer(SlideDirection.End, PageSlide) },
+    ) {
         composable("list") { entry ->
             // A socket screen asks for the feed scoped to it (3i) by handing the request back here
             // and popping — there is one list, not a second one per socket.
@@ -42,25 +61,41 @@ internal fun NetstatNavHost(
             val scopeName by entry.savedStateHandle
                 .getStateFlow<String?>(SCOPE_NAME, null)
                 .collectAsState()
-            val scopeIsStream by entry.savedStateHandle
-                .getStateFlow(SCOPE_IS_STREAM, false)
+            val scopeProtocol by entry.savedStateHandle
+                .getStateFlow<String?>(SCOPE_PROTOCOL, null)
+                .collectAsState()
+            val deletedId by entry.savedStateHandle
+                .getStateFlow(DELETED_ID, 0L)
+                .collectAsState()
+            val mutedKey by entry.savedStateHandle
+                .getStateFlow<String?>(MUTED_KEY, null)
+                .collectAsState()
+            val mutedId by entry.savedStateHandle
+                .getStateFlow(MUTED_ID, 0L)
                 .collectAsState()
             TransactionListScreen(
                 onTransactionClick = { id -> navController.navigate("detail/$id") },
-                onWebSocketClick = { id -> navController.navigate("websocket/$id") },
+                onConnectionClick = { id -> navController.navigate("connection/$id") },
                 onFrameClick = { frameId -> navController.navigate("frame/$frameId") },
-                onStreamBodyClick = { id -> navController.navigate("detail/$id/body/response") },
                 requestClearAll = requestClearAll,
                 onClearAllRequestHandled = onClearAllRequestHandled,
                 launchPreset = launchPreset,
                 onLaunchPresetHandled = onLaunchPresetHandled,
                 scopedId = scopeId.takeIf { it != 0L },
                 scopedName = scopeName,
-                scopedIsStream = scopeIsStream,
+                scopedProtocol = scopeProtocol,
                 onScopeHandled = {
                     entry.savedStateHandle[SCOPE_ID] = 0L
                     entry.savedStateHandle[SCOPE_NAME] = null
-                    entry.savedStateHandle[SCOPE_IS_STREAM] = false
+                    entry.savedStateHandle[SCOPE_PROTOCOL] = null
+                },
+                deletedId = deletedId.takeIf { it != 0L },
+                onDeletedHandled = { entry.savedStateHandle[DELETED_ID] = 0L },
+                mutedConnectionKey = mutedKey,
+                mutedConnectionId = mutedId.takeIf { it != 0L },
+                onMuteHandled = {
+                    entry.savedStateHandle[MUTED_KEY] = null
+                    entry.savedStateHandle[MUTED_ID] = 0L
                 },
             )
         }
@@ -76,7 +111,6 @@ internal fun NetstatNavHost(
                 onNavigateToBody = { type -> navController.navigate("detail/$id/body/$type") },
                 onNavigateToTls = { navController.navigate("detail/$id/tls") },
                 onNavigateToQueryParams = { navController.navigate("detail/$id/query-params") },
-                onViewStreamEvents = { txId, name -> navController.scopeListToConnection(txId, name, isStream = true) },
             )
         }
         composable(
@@ -131,27 +165,37 @@ internal fun NetstatNavHost(
             )
         }
         composable(
-            "websocket/{id}",
+            "connection/{id}",
             arguments = listOf(navArgument("id") { type = NavType.LongType }),
         ) { backStackEntry ->
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
-            WebSocketConnectionScreen(
+            ConnectionScreen(
                 transactionId = id,
                 onBack = { navController.popBackStack() },
                 onFrameClick = { frameId -> navController.navigate("frame/$frameId") },
-                onViewFrames = { txId, name -> navController.scopeListToConnection(txId, name) },
-                onViewAnalytics = { txId -> navController.navigate("websocket/$txId/analytics") },
+                onViewFrames = { txId, name, protocol -> navController.scopeListToConnection(txId, name, protocol = protocol) },
+                onViewAnalytics = { txId -> navController.navigate("connection/$txId/analytics") },
+                // The handshake's TLS is stored as a response like any other, so the HTTP screen
+                // reads it unchanged.
+                onNavigateToTls = { txId -> navController.navigate("detail/$txId/tls") },
+                onDeleted = {
+                    // Back to the list, not one step: the socket screen may have been opened from
+                    // one of its frames. The list leaves a scope on the deleted socket itself.
+                    navController.getBackStackEntry("list").savedStateHandle[DELETED_ID] = id
+                    navController.popBackStack("list", inclusive = false)
+                },
+                onMuteMessages = { txId, key -> navController.muteInList(txId, key) },
             )
         }
         composable(
-            "websocket/{id}/analytics",
+            "connection/{id}/analytics",
             arguments = listOf(navArgument("id") { type = NavType.LongType }),
         ) { backStackEntry ->
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             WebSocketAnalyticsScreen(
                 transactionId = id,
                 onBack = { navController.popBackStack() },
-                onViewFrames = { txId, name -> navController.scopeListToConnection(txId, name) },
+                onViewFrames = { txId, name, protocol -> navController.scopeListToConnection(txId, name, protocol = protocol) },
             )
         }
         composable(
@@ -162,7 +206,7 @@ internal fun NetstatNavHost(
             WebSocketFrameDetailScreen(
                 frameId = id,
                 onBack = { navController.popBackStack() },
-                onNavigateToConnection = { txId -> navController.navigate("websocket/$txId") },
+                onNavigateToConnection = { txId -> navController.navigate("connection/$txId") },
             )
         }
         composable(
@@ -179,24 +223,51 @@ internal fun NetstatNavHost(
 }
 }
 
-private const val SCOPE_ID = "scopedId"
-private const val SCOPE_NAME = "scopedName"
-private const val SCOPE_IS_STREAM = "scopedIsStream"
+/**
+ * One page pushes the other out, side by side and both opaque. Not a fade: two half-transparent
+ * pages show each other's text, and the window behind them, for as long as it runs.
+ */
+private val PageSlide = tween<IntOffset>(durationMillis = 280, easing = FastOutSlowInEasing)
 
 /**
- * Sends the user back to the one transaction list, scoped to a connection — a socket's frames
- * (3i/3k) or a stream's events (3L) — instead of opening a second list per connection. The request
+ * Opening waits a moment first: a new page is read and composed in those frames, still off screen.
+ * Started at the tap, the slide lost them, so it jumped most of the way and stopped there, blank.
+ * Going back needs no wait, since that page has its data already.
+ */
+private val PageOpen = tween<IntOffset>(durationMillis = 280, delayMillis = 140, easing = FastOutSlowInEasing)
+
+private const val SCOPE_ID = "scopedId"
+private const val SCOPE_NAME = "scopedName"
+private const val SCOPE_PROTOCOL = "scopedProtocol"
+private const val DELETED_ID = "deletedId"
+private const val MUTED_KEY = "mutedConnectionKey"
+private const val MUTED_ID = "mutedConnectionId"
+
+/**
+ * Hides a connection's messages from the timeline, asked for on that connection's own screen. The
+ * mute is a list filter with its Undo on the list's snackbar, so the request is handed to the list
+ * and the user is taken there to see what it did — the same hand-off as a scope.
+ */
+private fun NavHostController.muteInList(transactionId: Long, key: String) {
+    val listEntry = getBackStackEntry("list")
+    listEntry.savedStateHandle[MUTED_ID] = transactionId
+    listEntry.savedStateHandle[MUTED_KEY] = key
+    popBackStack("list", inclusive = false)
+}
+
+/**
+ * Sends the user back to the one transaction list, scoped to a connection's messages (3i/3k) instead of opening a second list per connection. The request
  * rides on the list entry's saved state so the existing screen, and its paging, is reused rather
  * than recreated.
  */
 private fun NavHostController.scopeListToConnection(
     transactionId: Long,
     name: String,
-    isStream: Boolean = false,
+    protocol: String? = null,
 ) {
     val listEntry = getBackStackEntry("list")
     listEntry.savedStateHandle[SCOPE_ID] = transactionId
     listEntry.savedStateHandle[SCOPE_NAME] = name
-    listEntry.savedStateHandle[SCOPE_IS_STREAM] = isStream
+    listEntry.savedStateHandle[SCOPE_PROTOCOL] = protocol
     popBackStack("list", inclusive = false)
 }

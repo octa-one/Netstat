@@ -9,7 +9,7 @@ import androidx.annotation.RestrictTo
  * phase the call started — used as the "stopped at" phase for failures.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-data class PhaseTimingResult(
+public data class PhaseTimingResult(
     val dnsMs: Long? = null,
     val tcpMs: Long? = null,
     val tlsMs: Long? = null,

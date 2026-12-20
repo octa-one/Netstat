@@ -1,5 +1,6 @@
 package aam.netstat.internal.data.db
 
+import androidx.annotation.RestrictTo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
@@ -36,4 +37,26 @@ internal data class HttpRequestEntity(
      * have gone over the wire at all, which is why the renderer can be left with nothing to show.
      */
     val gqlPersisted: Boolean = false,
+    /** The body went past `maxBodySize`: [size] and the file are its start. */
+    val truncated: Boolean = false,
+    /** How long a [truncated] body was, when known. */
+    val fullSize: Long? = null,
+    /** Why a body that was sent is not stored — a [BodyOmitted] value. */
+    val bodyOmitted: String? = null,
 )
+
+/**
+ * Why a request body was left alone. Reading one that can only be produced once would take it from
+ * the app's own request, so those are never touched, and the body screen says so.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public object BodyOmitted {
+    /** One-shot, duplex, or of unknown length — which is how a body fed by a stream looks. */
+    public const val STREAMING: String = "streaming"
+
+    /** So large that producing it a second time would hold up the request. */
+    public const val TOO_LARGE: String = "too_large"
+
+    /** Reading or storing it failed; the request itself went ahead. */
+    public const val FAILED: String = "failed"
+}

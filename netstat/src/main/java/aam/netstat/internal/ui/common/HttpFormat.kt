@@ -8,13 +8,14 @@ package aam.netstat.internal.ui.common
 
 /** "142ms" / "1.2s" / "2m 5s" — durations across list and detail screens. */
 internal fun formatDuration(ms: Long): String = when {
-    ms < 1000 -> "${ms}ms"
-    ms < 60_000 -> "%.1fs".format(ms / 1000.0)
+    // Spaced, as everywhere else a number meets its unit ("24.3 KB", the timing card's "142 ms").
+    ms < 1000 -> "${ms} ms"
+    ms < 60_000 -> "%.1f s".format(ms / 1000.0)
     else -> "%dm %02ds".format(ms / 60_000, (ms % 60_000) / 1000)
 }
 
 /**
- * Coarse elapsed time for something still running — "34s", "12m", "2h" (design 3j's "34s open").
+ * Coarse elapsed time for something still running — "34s", "12m", "2h".
  * A live row repaints every second, so it drops the sub-unit that would flicker with it.
  */
 internal fun formatElapsed(ms: Long): String {

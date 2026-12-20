@@ -3,10 +3,10 @@ package aam.netstat.internal.ui.detail
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.export.HeaderParser
-import aam.netstat.internal.ui.detail.json.JsonDocumentState
 import aam.netstat.internal.ui.detail.renderers.BodyView
 import aam.netstat.internal.ui.detail.renderers.HEX_LABEL
 import aam.netstat.internal.ui.detail.renderers.ImageRenderer
+import aam.netstat.internal.ui.detail.renderers.otherBodyViews
 import aam.netstat.internal.ui.detail.renderers.resolveBodyViews
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -43,6 +44,13 @@ internal class BodyPayload(
     val contentType: String?,
     val loading: Boolean = false,
 ) {
+    /** What the body was not recognised as, but can be read as if the reader says so. */
+    val otherViews: List<BodyView> = otherBodyViews(views, inMemory = bytes != null)
+
+    /** The view called [label], forced ones included; the body's own first view when there is none. */
+    fun viewFor(label: String?): BodyView? =
+        views.firstOrNull { it.label == label } ?: otherViews.firstOrNull { it.label == label } ?: views.firstOrNull()
+
     val hasBody: Boolean get() = bytes != null || file != null
 
     /** 2g — a payload with no text view of its own, so the hex dump leads and search is off. */
@@ -82,13 +90,12 @@ internal class BodyDetailViewModel @AssistedInject constructor(
     /** How the body is being looked at — selected view, wrap, search, match cursor. */
     val view = BodyViewState(viewModelScope)
 
-    /** The parsed JSON document and its folds, when the selected view is the JSON tree. */
-    val json = JsonDocumentState(viewModelScope)
+    /** What the decoded views made of the body, the JSON folds and the search over it. */
+    val documents = BodyDocuments(viewModelScope)
 
     /**
-     * What identifies one body to load. Deliberately not the whole detail row: a stream's row
-     * changes on every event, and reloading its bytes each time would re-parse the document under
-     * the reader.
+     * What identifies one body to load. Deliberately not the whole detail row: a tag added
+     * to it would reload the bytes and re-parse the document under the reader.
      */
     private data class BodyKey(
         val ref: String?,
@@ -99,9 +106,11 @@ internal class BodyDetailViewModel @AssistedInject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val payload: StateFlow<BodyPayload> = detail
+        // Before the row is read there is no body to speak of; loading "nothing" would show it as empty.
+        .filterNotNull()
         .map { detail ->
-            val request = detail?.request
-            val response = detail?.response
+            val request = detail.request
+            val response = detail.response
             val size = (if (isRequest) request?.size else response?.size) ?: 0L
             BodyKey(
                 ref = if (isRequest) request?.bodyRef else response?.bodyRef,

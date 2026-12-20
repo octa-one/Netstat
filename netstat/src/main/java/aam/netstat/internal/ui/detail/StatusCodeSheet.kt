@@ -1,12 +1,15 @@
 package aam.netstat.internal.ui.detail
 
 import aam.netstat.internal.export.HeaderParser
-import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.SheetWindowInsets
+import aam.netstat.internal.ui.common.sheetContent
 import aam.netstat.internal.ui.common.HeaderValueRow
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatRowsCard
+import aam.netstat.internal.ui.common.NetstatScreenSection
+import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.theme.MonoFamily
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.statusColors
@@ -15,7 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -51,7 +52,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
 /** Design 1s scrim: rgba(20,22,30,.34). */
-private val SheetScrim = Color(0x5714161E)
 
 /** Width of the name column in the "In this response" card (1s). */
 private val RelatedKeyWidth = 132.dp
@@ -83,8 +83,9 @@ internal fun StatusCodeSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = NetstatColors.Screen,
-        scrimColor = SheetScrim,
+        containerColor = NetstatColors.SurfaceHigh,
+        scrimColor = NetstatColors.Scrim,
+        contentWindowInsets = SheetWindowInsets,
         dragHandle = {
             Box(
                 Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
@@ -115,7 +116,7 @@ private fun StatusCodeSheetContent(
     val explanation = remember(statusCode) { HttpCodeExplanations.explanation(statusCode) }
     val phrase = remember(statusCode) { HttpCodeExplanations.reasonPhrase(statusCode) }
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().sheetContent()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 8.dp, bottom = 14.dp),
             verticalAlignment = Alignment.Top,
@@ -131,19 +132,7 @@ private fun StatusCodeSheetContent(
                         ),
                     )
                     Spacer(Modifier.width(9.dp))
-                    Text(
-                        HttpCodeExplanations.statusClass(statusCode),
-                        style = NetstatType.Chip.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.04.em,
-                            color = role.content,
-                        ),
-                        modifier = Modifier
-                            .clip(NetstatShapes.Chip)
-                            .background(role.container)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                    Pill(HttpCodeExplanations.statusClass(statusCode), role)
                 }
                 if (phrase.isNotEmpty()) {
                     Spacer(Modifier.height(3.dp))
@@ -166,35 +155,32 @@ private fun StatusCodeSheetContent(
             }
         }
 
+        val scroll = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .scrollEdge(scroll)
+                .verticalScroll(scroll)
                 .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
-                inlineMono(explanation.description),
+                inlineMono(explanation.description, NetstatColors.TextPrimary),
                 style = NetstatType.Body.copy(fontSize = 14.sp, lineHeight = 21.sp),
             )
 
             if (related.isNotEmpty()) {
-                Column {
-                    SheetLabel("In this response")
-                    Spacer(Modifier.height(10.dp))
-                    NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                        related.forEachIndexed { index, (name, values) ->
-                            if (index > 0) CardRowDivider()
-                            HeaderValueRow(name = name, values = values, keyWidth = RelatedKeyWidth)
+                NetstatScreenSection("In this response", count = related.size) {
+                    NetstatRowsCard {
+                        related.forEach { (name, values) ->
+                            row { HeaderValueRow(name = name, values = values, keyWidth = RelatedKeyWidth) }
                         }
                     }
                 }
             }
 
             if (explanation.causes.isNotEmpty()) {
-                Column {
-                    SheetLabel("Common causes")
-                    Spacer(Modifier.height(12.dp))
+                NetstatScreenSection("Common causes") {
                     Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                         explanation.causes.forEach { CauseRow(it) }
                     }
@@ -202,12 +188,6 @@ private fun StatusCodeSheetContent(
             }
         }
     }
-}
-
-/** Uppercase sheet section label — tracked a touch wider than the card labels (1s uses .08em). */
-@Composable
-private fun SheetLabel(text: String) {
-    Text(text.uppercase(), style = NetstatType.SectionLabel.copy(letterSpacing = 0.88.sp))
 }
 
 @Composable
@@ -221,7 +201,7 @@ private fun CauseRow(text: String) {
                 .background(NetstatColors.DotSeparator),
         )
         Text(
-            inlineMono(text),
+            inlineMono(text, NetstatColors.TextPrimary),
             style = NetstatType.Body.copy(lineHeight = 19.sp),
         )
     }
@@ -231,7 +211,7 @@ private fun CauseRow(text: String) {
  * Renders `backticked` runs of [text] in the mono family — the design's inline header/field
  * names inside explanatory copy.
  */
-private fun inlineMono(text: String): AnnotatedString = buildAnnotatedString {
+private fun inlineMono(text: String, tint: Color): AnnotatedString = buildAnnotatedString {
     var index = 0
     while (index < text.length) {
         val open = text.indexOf('`', index)
@@ -249,7 +229,7 @@ private fun inlineMono(text: String): AnnotatedString = buildAnnotatedString {
             SpanStyle(
                 fontFamily = MonoFamily,
                 fontSize = 12.5.sp,
-                color = NetstatColors.TextPrimary,
+                color = tint,
             ),
         ) {
             append(text.substring(open + 1, close))

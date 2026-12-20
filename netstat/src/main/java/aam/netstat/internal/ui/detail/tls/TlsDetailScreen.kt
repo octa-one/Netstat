@@ -2,16 +2,19 @@ package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.ui.common.BannerTone
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.CardInset
+import aam.netstat.internal.ui.common.IconTile
+import aam.netstat.internal.ui.common.IconTileSize
+import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
+import aam.netstat.internal.ui.common.NetstatFieldGroupCard
+import aam.netstat.internal.ui.common.NetstatRowsCard
 import aam.netstat.internal.ui.common.StateBanner
 import aam.netstat.internal.ui.common.formatAlpn
+import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.SectionLabel
@@ -20,7 +23,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,14 +32,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -47,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
@@ -67,7 +65,7 @@ internal fun TlsDetailScreen(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
-    val detail by viewModel.detail.collectAsState(initial = null)
+    val detail by viewModel.detail.collectAsState()
     val sections by viewModel.sections.collectAsState()
     val response = detail?.response
     val host = detail?.request?.host
@@ -88,7 +86,7 @@ internal fun TlsDetailScreen(
         title = "Security",
         subtitle = host,
         onBack = onBack,
-        loading = detail == null,
+        loading = detail == null || !sections.loaded,
     ) { innerPadding ->
         when {
             tlsVersion == null && cipherSuite == null && certs.isEmpty() -> Box(
@@ -97,14 +95,7 @@ internal fun TlsDetailScreen(
             ) {
                 Text("No TLS information available", color = NetstatColors.TextTertiary)
             }
-            else -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            else -> NetstatCardColumn(innerPadding = innerPadding) {
                 when (status) {
                     TlsStatus.Secure -> SecureHeroCard(tlsVersion, response?.httpProtocol, cipherSuite, leaf)
                     TlsStatus.Weak -> StateBanner(
@@ -133,10 +124,9 @@ internal fun TlsDetailScreen(
                     CertificateStatusCard(leaf, validity, expired = status == TlsStatus.Expired)
                 }
                 pinning?.let { info ->
-                    PinningCard(info) { pin -> copy(pin, "Pin copied") }
+                    PinningCard(info) { pin -> copy(pin) }
                 }
                 if (certs.isNotEmpty()) ChainCard(certs, onCertificateClick)
-                Spacer(Modifier.height(4.dp))
             }
         }
     }
@@ -154,23 +144,12 @@ private fun SecureHeroCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(Brush.linearGradient(listOf(NetstatColors.SecureContainer, NetstatColors.SecureCell)))
-            .padding(16.dp),
+            .netstatCardSurface(Brush.linearGradient(listOf(NetstatColors.SecureContainer, NetstatColors.SecureCell)))
+            .padding(CardInset),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(NetstatColors.SecureGreen),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.VerifiedUser,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            IconTile(Icons.Outlined.VerifiedUser, tint = NetstatColors.OnSecureFill, background = NetstatColors.SecureFill, size = IconTileSize.Hero)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("Connection is secure", style = NetstatType.BannerTitle.copy(color = NetstatColors.SecureDark))
@@ -232,19 +211,18 @@ private fun TlsValuesCard(
     modifier: Modifier = Modifier,
 ) {
     val keyExchange = TlsAnalyzer.keyExchange(cipher)
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-        TlsValueRow("Protocol", tlsVersionLabel(tlsVersion), weak = TlsAnalyzer.isWeakProtocol(tlsVersion))
-        CardRowDivider()
-        TlsValueRow(
-            "Cipher",
-            cipher?.let(::cipherBody) ?: "—",
-            weak = TlsAnalyzer.isWeakCipher(cipher),
-        )
-        CardRowDivider()
-        TlsValueRow("ALPN", formatAlpn(alpn))
+    NetstatRowsCard(modifier = modifier) {
+        row { TlsValueRow("Protocol", tlsVersionLabel(tlsVersion), weak = TlsAnalyzer.isWeakProtocol(tlsVersion)) }
+        row {
+            TlsValueRow(
+                "Cipher",
+                cipher?.let(::cipherBody) ?: "—",
+                weak = TlsAnalyzer.isWeakCipher(cipher),
+            )
+        }
+        row { TlsValueRow("ALPN", formatAlpn(alpn)) }
         if (keyExchange != null) {
-            CardRowDivider()
-            TlsValueRow("Key exchange", keyExchange, weak = TlsAnalyzer.isWeakKeyExchange(keyExchange))
+            row { TlsValueRow("Key exchange", keyExchange, weak = TlsAnalyzer.isWeakKeyExchange(keyExchange)) }
         }
     }
 }
@@ -260,28 +238,25 @@ private fun CertificateStatusCard(
     val (fromLabel, toLabel) = remember(leaf) { formatValidityRange(leaf.validFrom, leaf.validTo) }
     val tone = validityTone(validity, expired)
     val textTone = validityTextTone(validity, expired)
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Certificate")
-        Spacer(Modifier.height(13.dp))
+    NetstatFieldGroupCard("Certificate", modifier = modifier) {
         LabeledMonoValue("Issued to", "CN = ${extractCN(leaf.subject)}")
-        Spacer(Modifier.height(11.dp))
         LabeledMonoValue("Issued by", issuerLabel(leaf.issuer))
-        Spacer(Modifier.height(11.dp))
         LabeledMonoValue(
             label = if (expired) "Status" else "Expires in",
             value = expiryLabel(validity, expired),
             valueColor = textTone,
         )
-        Spacer(Modifier.height(13.dp))
-        // The bar shows what is *left*: elapsed life is the neutral track, remaining is toned.
-        ValidityBar(progress = if (expired) 1f else (validity?.progress ?: 0.5f), tone = tone)
-        Spacer(Modifier.height(7.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(fromLabel, style = NetstatType.Meta.copy(fontSize = 11.sp))
-            Text(toLabel, style = NetstatType.Meta.copy(fontSize = 11.sp, color = textTone))
+        // The bar and its two endpoints are one figure, kept together at their own tighter gap.
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            // The bar shows what is *left*: elapsed life is the neutral track, remaining is toned.
+            ValidityBar(progress = if (expired) 1f else (validity?.progress ?: 0.5f), tone = tone)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(fromLabel, style = NetstatType.Meta.copy(fontSize = 11.sp))
+                Text(toLabel, style = NetstatType.Meta.copy(fontSize = 11.sp, color = textTone))
+            }
         }
     }
 }
@@ -293,17 +268,19 @@ private fun ChainCard(
     onCertificateClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Certificate chain")
-        Spacer(Modifier.height(11.dp))
-        certs.forEachIndexed { index, cert ->
-            CertChainRow(
-                subject = extractCN(cert.subject),
-                role = chainRole(index, certs.lastIndex),
-                isLeaf = index == 0,
-                isLast = index == certs.lastIndex,
-                onClick = { onCertificateClick(index) },
-            )
+    NetstatFieldGroupCard("Certificate chain", modifier = modifier) {
+        // One block, not one value per node: the rows draw the connector between themselves, so
+        // nothing may be spaced in between them.
+        Column {
+            certs.forEachIndexed { index, cert ->
+                CertChainRow(
+                    subject = extractCN(cert.subject),
+                    role = chainRole(index, certs.lastIndex),
+                    isLeaf = index == 0,
+                    isLast = index == certs.lastIndex,
+                    onClick = { onCertificateClick(index) },
+                )
+            }
         }
     }
 }

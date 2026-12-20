@@ -30,6 +30,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -58,6 +63,11 @@ internal fun BoxScope.NetstatBubble(
     var showTooltip by remember { mutableStateOf(false) }
 
     val bubbleSize = 48.dp
+    val counts = (if (requestCount == 1) "1 request" else "$requestCount requests") + when (errorCount) {
+        0 -> ""
+        1 -> ", 1 error"
+        else -> ", $errorCount errors"
+    }
     val bubbleSizePx = with(density) { bubbleSize.toPx() }
 
     Box(
@@ -78,6 +88,15 @@ internal fun BoxScope.NetstatBubble(
             .shadow(6.dp, CircleShape)
             .clip(CircleShape)
             .background(if (hasErrors) StatusRed else MaterialTheme.colorScheme.primary)
+            // Raw gestures say nothing to a screen reader, which would find a bare number here.
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = "Netstat, $counts"
+                onClick(label = "Open Netstat") {
+                    Netstat.show(context)
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
@@ -113,7 +132,7 @@ internal fun BoxScope.NetstatBubble(
                     .background(MaterialTheme.colorScheme.inverseSurface, shape = MaterialTheme.shapes.small)
             ) {
                 Text(
-                    text = "$requestCount requests" + if (errorCount > 0) ", $errorCount errors" else "",
+                    text = counts,
                     style = NetstatType.BannerSubtitle.copy(
                         lineHeight = 16.sp,
                         letterSpacing = 0.4.sp,

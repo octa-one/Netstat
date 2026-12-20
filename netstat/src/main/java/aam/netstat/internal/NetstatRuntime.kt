@@ -14,22 +14,22 @@ import kotlinx.coroutines.CoroutineScope
  * the Dagger component. Everything here requires [Netstat.init] to have been called.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-object NetstatRuntime {
+public object NetstatRuntime {
 
-    val isInitialized: Boolean get() = Netstat.isInitialized
+    public val isInitialized: Boolean get() = Netstat.isInitialized
 
-    val isPaused: Boolean get() = Netstat.isPaused
+    public val isPaused: Boolean get() = Netstat.isPaused
 
-    fun currentTags(): List<String> = Netstat.getCurrentTags()
+    public fun currentTags(): List<String> = Netstat.getCurrentTags()
 
-    fun config(): NetstatConfig = Netstat.config
+    public fun config(): NetstatConfig = Netstat.config
 
-    fun repository(): TransactionRepository = NetstatDelegateImpl.component.repository()
+    public fun repository(): TransactionRepository = NetstatDelegateImpl.component.repository()
 
-    fun bodyStorage(): BodyStorage = NetstatDelegateImpl.component.bodyStorage()
+    public fun bodyStorage(): BodyStorage = NetstatDelegateImpl.component.bodyStorage()
 
-    fun ioScope(): CoroutineScope = NetstatDelegateImpl.component.ioScope()
+    public fun ioScope(): CoroutineScope = NetstatDelegateImpl.component.ioScope()
 
-    fun notificationManager(): NetstatNotificationManager =
+    public fun notificationManager(): NetstatNotificationManager =
         NetstatDelegateImpl.component.notificationManager()
 }

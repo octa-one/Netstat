@@ -24,7 +24,7 @@ import java.io.ByteArrayOutputStream
  * build looks like and the rest of it is still useful.
  *
  * Only the fields a preset can hold are covered, which is exactly the set [FilterStateJson]
- * persists: the connection scope, the frame/message/event filters and the free-text query all
+ * persists: the connection scope, the message filters and the free-text query all
  * belong to one capture session and mean nothing in someone else's app.
  */
 
@@ -75,39 +75,42 @@ internal data class PresetImport(
 /**
  * The preset as its shareable string. Fields a preset cannot carry (scope, frame filters, the
  * search query) are not written — [FilterPresets] does not store them either, so a saved preset
- * never has any.
+ * never has any. Mutes are carried: they name a connection by host + path and a message by its
+ * label, both of which mean the same thing in the next session, unlike a scope's row id.
  */
 internal fun FilterState.toPresetString(name: String? = null): String = buildString {
     append(PRESET_SCHEME).append(':').append(PRESET_VERSION)
     name?.takeIf { it.isNotBlank() }?.let { clause("name", '=', it) }
-    kind?.let { clause("protocol", '=', it) }
-    method?.let { clause("method", '=', it) }
+    setValues(kinds)?.let { clause("protocol", '=', it, encode = false) }
+    setValues(methods)?.let { clause("method", '=', it, encode = false) }
     statusValues(this@toPresetString)?.let { clause("status", '=', it, encode = false) }
-    operationName?.let { clause("op", '=', it) }
+    setValues(operationNames)?.let { clause("op", '=', it, encode = false) }
     host?.let { clause("host", '=', it) }
     pathContains?.let { clause("path", '=', it) }
-    contentType?.let { clause("type", '=', it) }
+    setValues(contentTypes)?.let { clause("type", '=', it, encode = false) }
     minDuration?.let { clause("dur", '>', formatDurationValue(it), encode = false) }
     maxDuration?.let { clause("dur", '<', formatDurationValue(it), encode = false) }
     minSize?.let { clause("size", '>', formatSizeValue(it), encode = false) }
     maxSize?.let { clause("size", '<', formatSizeValue(it), encode = false) }
-    hasError?.let { clause("error", '=', it.toString(), encode = false) }
-    tagValues(includeTags)?.let { clause("tag", '=', it, encode = false) }
-    tagValues(excludeTags)?.let { clause("-tag", '=', it, encode = false) }
+    setValues(includeTags)?.let { clause("tag", '=', it, encode = false) }
+    setValues(excludeTags)?.let { clause("-tag", '=', it, encode = false) }
+    setValues(mutedConnections)?.let { clause("-conn", '=', it, encode = false) }
+    setValues(mutedMessages)?.let { clause("-msg", '=', it, encode = false) }
+    setValues(mutedNames)?.let { clause("-name", '=', it, encode = false) }
 }
 
 /**
- * `checkout,write` — every tag of one kind in a single clause, the way `status` writes its buckets.
+ * `checkout,write` — every value of one key in a single clause, the way `status` writes its buckets.
  *
  * Both forms read the same, since every multi-value key splits its value on commas, and the writer
- * used to emit a clause per tag. One convention for every multi-value key is the point: a format
+ * used to emit a clause per value. One convention for every multi-value key is the point: a format
  * meant to be hand-edited should not need to be told which keys repeat and which enumerate.
  *
- * Each tag is encoded before the join rather than after, so a tag with a comma in it comes back as
- * one tag (`%2C`) instead of splitting into two.
+ * Each value is encoded before the join rather than after, so one with a comma in it comes back as
+ * one value (`%2C`) instead of splitting into two.
  */
-private fun tagValues(tags: Set<String>): String? =
-    tags.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(",") { encodeValue(it) }
+private fun setValues(values: Set<String>): String? =
+    values.takeIf { it.isNotEmpty() }?.sorted()?.joinToString(",") { encodeValue(it) }
 
 private fun StringBuilder.clause(key: String, op: Char, value: String, encode: Boolean = true) {
     append(';').append(key).append(op).append(if (encode) encodeValue(value) else value)
@@ -172,6 +175,7 @@ internal fun parsePresetString(raw: String): PresetImport {
     }
 
     segments.drop(1).filter { it.text.isNotBlank() }.forEach { readClause(it, builder) }
+    builder.resolveErrors()
     return PresetImport(builder.name, builder.filter, builder.applied, builder.problems)
 }
 
@@ -247,8 +251,10 @@ private fun readClause(segment: Segment, builder: PresetBuilder) {
         "method" -> clause.requireEquals(builder) { readMethod(clause, builder) }
         "status" -> clause.requireEquals(builder) { readStatus(clause, builder) }
         "op", "operation" -> clause.requireEquals(builder) { value ->
-            val name = decodeValue(value)
-            builder.apply("operation: $name") { copy(operationName = name) }
+            eachValue(value) { name, _ ->
+                val decoded = decodeValue(name)
+                builder.apply("operation: $decoded") { copy(operationNames = operationNames + decoded) }
+            }
         }
         "host" -> clause.requireEquals(builder) { value ->
             val host = decodeValue(value)
@@ -259,8 +265,10 @@ private fun readClause(segment: Segment, builder: PresetBuilder) {
             builder.apply("path: $path") { copy(pathContains = path) }
         }
         "type" -> clause.requireEquals(builder) { value ->
-            val type = decodeValue(value)
-            builder.apply("type: $type") { copy(contentType = type) }
+            eachValue(value) { type, _ ->
+                val decoded = decodeValue(type)
+                builder.apply("type: $decoded") { copy(contentTypes = contentTypes + decoded) }
+            }
         }
         "error", "errors" -> clause.requireEquals(builder) { readError(clause, builder) }
         "tag" -> clause.requireEquals(builder) { value ->
@@ -273,6 +281,26 @@ private fun readClause(segment: Segment, builder: PresetBuilder) {
             eachValue(value) { tag, _ ->
                 val decoded = decodeValue(tag)
                 builder.apply("-tag: $decoded") { copy(excludeTags = excludeTags + decoded) }
+            }
+        }
+        // Not `-type`: `type` is the content type, and `type=json;-type=ka` would read as a
+        // contradiction.
+        "-conn" -> clause.requireEquals(builder) { value ->
+            eachValue(value) { key, _ ->
+                val decoded = decodeValue(key)
+                builder.apply("-conn: ${connectionDisplay(decoded)}") { copy(mutedConnections = mutedConnections + decoded) }
+            }
+        }
+        "-msg" -> clause.requireEquals(builder) { value ->
+            eachValue(value) { label, _ ->
+                val decoded = decodeValue(label)
+                builder.apply("-msg: $decoded") { copy(mutedMessages = mutedMessages + decoded) }
+            }
+        }
+        "-name" -> clause.requireEquals(builder) { value ->
+            eachValue(value) { name, _ ->
+                val decoded = decodeValue(name)
+                builder.apply("-name: $decoded") { copy(mutedNames = mutedNames + decoded) }
             }
         }
         "dur", "duration" -> clause.requireThreshold(builder) { readDuration(clause, builder) }
@@ -292,7 +320,11 @@ private data class Clause(
     val rawValue: String,
     val span: IntRange,
     val valueSpan: IntRange,
-)
+) {
+    /** Where one piece of a comma-separated value sits in the source; [offset] is from [eachValue]. */
+    fun spanOf(piece: String, offset: Int): IntRange =
+        (valueSpan.first + offset) until (valueSpan.first + offset + piece.length)
+}
 
 /** Most keys take `=`; using a threshold operator on one is a typo worth naming. */
 private inline fun Clause.requireEquals(builder: PresetBuilder, read: (String) -> Unit) {
@@ -315,40 +347,45 @@ private inline fun Clause.requireThreshold(builder: PresetBuilder, read: () -> U
     read()
 }
 
-private val PROTOCOLS = mapOf(
-    "graphql" to "graphql",
-    "graphql-ws" to "graphql-ws",
-    "sse" to "sse",
-)
+/**
+ * `graphql` / `graphql-ws` name an application kind; anything else names a connection's
+ * protocol — `websocket`, or whatever a host reported through `openConnection` (`mqtt`,
+ * `socket.io`). `openConnection` only trims and lower-cases what it is given, so the value is read the
+ * same way and anything non-blank is accepted: a protocol the list can show must survive a preset's
+ * round trip (`grpc/stream` is written percent-encoded).
+ */
 
 private fun readProtocol(clause: Clause, builder: PresetBuilder) {
-    val value = clause.rawValue.lowercase()
-    val kind = PROTOCOLS[value]
-    if (kind == null) {
-        builder.error(
-            label = "protocol: ${clause.rawValue}",
-            message = "protocol=${clause.rawValue} is not a protocol Netstat labels. " +
-                "Expected ${PROTOCOLS.keys.joinToString(", ")}.",
-            span = clause.valueSpan,
-        )
-        return
+    eachValue(clause.rawValue) { raw, offset ->
+        val value = decodeValue(raw).trim().lowercase()
+        if (value.isEmpty()) {
+            builder.error(
+                label = "protocol: $raw",
+                message = "protocol=$raw names no protocol. " +
+                    "Expected graphql, websocket, or a connection's protocol such as mqtt.",
+                span = clause.spanOf(raw, offset),
+            )
+        } else {
+            builder.apply(value) { copy(kinds = kinds + value) }
+        }
     }
-    builder.apply(kind) { copy(kind = kind) }
 }
 
 private val METHOD_RE = Regex("[A-Za-z]{1,12}")
 
 private fun readMethod(clause: Clause, builder: PresetBuilder) {
-    val value = clause.rawValue.uppercase()
-    if (!METHOD_RE.matches(value)) {
-        builder.error(
-            label = "method: ${clause.rawValue}",
-            message = "method=${clause.rawValue} is not an HTTP method.",
-            span = clause.valueSpan,
-        )
-        return
+    eachValue(clause.rawValue) { raw, offset ->
+        val value = raw.uppercase()
+        if (METHOD_RE.matches(value)) {
+            builder.apply("method: $value") { copy(methods = methods + value) }
+        } else {
+            builder.error(
+                label = "method: $raw",
+                message = "method=$raw is not an HTTP method.",
+                span = clause.spanOf(raw, offset),
+            )
+        }
     }
-    builder.apply("method: $value") { copy(method = value) }
 }
 
 private val EXACT_STATUS_RE = Regex("[1-5][0-9]{2}")
@@ -366,7 +403,7 @@ private fun readStatus(clause: Clause, builder: PresetBuilder) {
     val ranges = mutableListOf<Triple<String, IntRange, IntRange>>() // label, span, code range
 
     eachValue(clause.rawValue) { value, offset ->
-        val span = (clause.valueSpan.first + offset) until (clause.valueSpan.first + offset + value.length)
+        val span = clause.spanOf(value, offset)
         val lower = value.lowercase()
         when {
             lower in STATUS_BUCKETS || lower == "failed" -> buckets += lower to span
@@ -423,10 +460,14 @@ private val STATUS_BUCKETS = setOf("2xx", "3xx", "4xx", "5xx")
 private val TRUE_VALUES = setOf("true", "yes", "1", "only")
 private val FALSE_VALUES = setOf("false", "no", "0", "none")
 
+/**
+ * `error=true` is short for `status=4xx,5xx,failed`, and is never written. It narrows whatever
+ * status the string asks for, so it waits until every clause is read ([PresetBuilder.resolveErrors]).
+ */
 private fun readError(clause: Clause, builder: PresetBuilder) {
     when (clause.rawValue.lowercase()) {
-        in TRUE_VALUES -> builder.apply("errors only") { copy(hasError = true) }
-        in FALSE_VALUES -> builder.apply("no errors") { copy(hasError = false) }
+        in TRUE_VALUES -> builder.errors = true to clause.span
+        in FALSE_VALUES -> builder.errors = false to clause.span
         else -> builder.error(
             label = "error: ${clause.rawValue}",
             message = "error=${clause.rawValue} is not true or false.",
@@ -500,6 +541,19 @@ private class PresetBuilder {
     var filter = FilterState()
     val applied = mutableListOf<String>()
     val problems = mutableListOf<PresetProblem>()
+
+    /** What `error=` asked for, and where. */
+    var errors: Pair<Boolean, IntRange>? = null
+
+    fun resolveErrors() {
+        val (only, span) = errors ?: return
+        val narrowed = filter.narrowedToErrors(only)
+        if (narrowed == null) {
+            error("error: $only", "error=$only contradicts the status in this preset — together they would match nothing.", span)
+        } else {
+            apply(if (only) "errors only" else "no errors") { narrowed }
+        }
+    }
 
     fun apply(label: String, change: FilterState.() -> FilterState) {
         filter = filter.change()

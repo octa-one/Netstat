@@ -1,6 +1,7 @@
 package aam.netstat.internal.di
 
 import aam.netstat.api.NetstatConfig
+import aam.netstat.internal.data.StorageLimit
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.NetstatDatabase
@@ -27,6 +28,7 @@ internal interface NetstatComponent {
     fun ioScope(): CoroutineScope
     fun repository(): TransactionRepository
     fun bodyStorage(): BodyStorage
+    fun storageLimit(): StorageLimit
     fun notificationManager(): NetstatNotificationManager
     fun captureControl(): CaptureControl
 

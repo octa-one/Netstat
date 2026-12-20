@@ -1,6 +1,7 @@
 package aam.netstat.internal
 
 import aam.netstat.api.Netstat
+import aam.netstat.api.ConnectionSink
 import aam.netstat.api.NetstatDelegate
 import aam.netstat.api.NetstatInitializer
 import aam.netstat.api.NetstatRequest
@@ -8,6 +9,7 @@ import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.di.DaggerNetstatComponent
 import aam.netstat.internal.di.NetstatComponent
+import aam.netstat.internal.util.runSuspendCatching
 import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.launch
@@ -25,11 +27,10 @@ internal object NetstatDelegateImpl : NetstatDelegate {
         component = DaggerNetstatComponent.factory()
             .create(Netstat.appContext, Netstat.config)
         if (Netstat.config.showNotification) {
-            with(component.notificationManager()) {
-                createChannel()
-                show(0, 0)
-            }
+            component.notificationManager().createChannel()
         }
+        val limit = component.storageLimit()
+        component.repository().onStored = limit::onStored
         reconcileLastRun()
     }
 
@@ -46,19 +47,25 @@ internal object NetstatDelegateImpl : NetstatDelegate {
         val startedAt = System.currentTimeMillis()
         component.ioScope().launch {
             // An inspector must not take its host down over housekeeping.
-            runCatching { component.repository().reconcileInterrupted() }
-            runCatching { component.repository().pruneOrphanBodies(startedAt) }
+            runSuspendCatching {
+                component.repository().reconcileInterrupted(NetstatSession.runningProcesses(Netstat.appContext))
+            }
+            // Retention is applied here, once per launch, rather than on a timer: a debug build is
+            // restarted far more often than any retention period is long.
+            runSuspendCatching { component.repository().deleteOlderThan(Netstat.config.retentionPeriod) }
+            runSuspendCatching { component.repository().pruneOrphanBodies(startedAt) }
+            component.storageLimit().trim()
+            // Last, so the counts are of what is left; earlier launches' rows are still in the list.
+            runSuspendCatching { component.notificationManager().update() }
         }
     }
 
     override fun logTransaction(request: NetstatRequest, response: NetstatResponse, tags: List<String>) {
         component.ioScope().launch {
-            component.repository().saveHttpTransaction(request, response, tags)
-            if (Netstat.config.showNotification) {
-                component.notificationManager().show(
-                    component.repository().getTransactionCount(),
-                    component.repository().getErrorCount(),
-                )
+            // An exchange that cannot be stored is a line missing from a debug tool, not a crash.
+            runSuspendCatching {
+                component.repository().saveHttpTransaction(request, response, tags)
+                component.notificationManager().onCaptured(request, response, failed = false)
             }
         }
     }
@@ -73,12 +80,27 @@ internal object NetstatDelegateImpl : NetstatDelegate {
         }
     }
 
+    override fun openConnection(
+        url: String,
+        protocol: String,
+        requestHeaders: Map<String, List<String>>,
+        tags: List<String>,
+    ): ConnectionSink {
+        val redacted = Netstat.config.redactHeaders
+        // Copied here, on the caller's thread: the row is written later, by the recorder's writer,
+        // and a list the host goes on changing would be read mid-change there.
+        val headers = requestHeaders.mapValues { (name, values) ->
+            if (redacted.any { it.equals(name, ignoreCase = true) }) listOf("**") else values.toList()
+        }
+        val repository = component.repository()
+        val recorder = repository.openConnection(url, protocol, headers, tags, component.ioScope())
+        return RecorderSink(recorder, repository, redacted)
+    }
+
     override fun clearAll() {
         component.ioScope().launch {
             component.repository().clearAll()
-            if (Netstat.config.showNotification) {
-                component.notificationManager().show(0, 0)
-            }
+            component.notificationManager().onCleared()
         }
     }
 }

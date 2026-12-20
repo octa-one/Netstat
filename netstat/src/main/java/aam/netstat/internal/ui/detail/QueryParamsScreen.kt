@@ -1,32 +1,29 @@
 package aam.netstat.internal.ui.detail
 
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.CardSectionHeader
 import aam.netstat.internal.ui.common.CopyIconButton
+import aam.netstat.internal.ui.common.CopyIconInset
 import aam.netstat.internal.ui.common.KeyValueRow
 import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatEmptyHint
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.NetstatOverflowAction
+import aam.netstat.internal.ui.common.NetstatSectionCard
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.theme.CodeSyntax
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.outlined.Search
@@ -37,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -118,16 +116,17 @@ internal fun QueryParamsScreen(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
-    val detail by viewModel.detail.collectAsState(initial = null)
+    val detail by viewModel.detail.collectAsState()
     val request = detail?.request
     val url = request?.url ?: ""
-    val params = viewModel.sections.collectAsState().value.queryParams
+    val sections by viewModel.sections.collectAsState()
 
     QueryParamsContent(
         url = url,
         requestLine = request?.let { "${it.method} ${it.path}" },
-        params = params,
+        params = sections.queryParams,
         onBack = onBack,
+        loading = !sections.loaded,
     )
 }
 
@@ -137,18 +136,20 @@ private fun QueryParamsContent(
     requestLine: String?,
     params: List<QueryParam>,
     onBack: () -> Unit,
+    loading: Boolean = false,
 ) {
     val copy = rememberCopyAction()
 
-    val copyUrl = { copy(url, "URL copied") }
+    val copyUrl = { copy(url) }
     val copyParams = {
-        copy(params.joinToString("\n") { "${it.name}=${it.value}" }, "Parameters copied")
+        copy(params.joinToString("\n") { "${it.name}=${it.value}" })
     }
 
     NetstatDetailScaffold(
         title = "Query parameters",
         subtitle = requestLine,
         onBack = onBack,
+        loading = loading,
         actions = {
             NetstatOverflowAction { dismiss ->
                 NetstatMenuItem(
@@ -179,34 +180,26 @@ private fun QueryParamsContent(
             return@NetstatDetailScaffold
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        NetstatCardColumn(innerPadding = innerPadding) {
             FullUrlCard(url = url, onCopy = copyUrl)
 
-            NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                CardSectionHeader(
-                    title = "Parameters",
-                    count = params.size,
-                    trailing = {
-                        CopyIconButton(contentDescription = "Copy parameters", onClick = copyParams)
-                    },
-                )
+            NetstatSectionCard(
+                title = "Parameters",
+                count = params.size,
+                action = {
+                    CopyIconButton(contentDescription = "Copy parameters", onClick = copyParams)
+                },
+            ) {
                 params.forEach { param ->
-                    CardRowDivider()
-                    KeyValueRow(
-                        name = param.name,
-                        value = param.value,
-                        tags = listOfNotNull(paramBadge(param)),
-                    )
+                    row {
+                        KeyValueRow(
+                            name = param.name,
+                            value = param.value,
+                            tags = listOfNotNull(paramBadge(param)),
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -221,25 +214,26 @@ private fun paramBadge(param: QueryParam): String? = when {
 /** The raw URL with every parameter name tinted inside the string (1t). */
 @Composable
 private fun FullUrlCard(url: String, onCopy: () -> Unit) {
-    val annotated = remember(url) { highlightParamNames(url) }
+    val nameTint = CodeSyntax.Attr
+    val annotated = remember(url, nameTint) { highlightParamNames(url, nameTint) }
     NetstatCard(Modifier.fillMaxWidth()) {
         Row {
             Column(Modifier.weight(1f)) {
-                Text("FULL URL", style = NetstatType.SectionLabel.copy(letterSpacing = 0.88.sp))
+                Text("FULL URL", style = NetstatType.SectionLabel)
                 Spacer(Modifier.height(6.dp))
                 Text(annotated, style = NetstatType.Code.copy(lineHeight = 19.sp))
             }
             CopyIconButton(
                 contentDescription = "Copy URL",
                 onClick = onCopy,
-                modifier = Modifier.padding(start = 2.dp),
+                modifier = Modifier.offset(x = CopyIconInset),
             )
         }
     }
 }
 
 /** Tints each query-parameter name inside the raw URL string, leaving separators untouched. */
-private fun highlightParamNames(url: String): AnnotatedString = buildAnnotatedString {
+private fun highlightParamNames(url: String, nameTint: Color): AnnotatedString = buildAnnotatedString {
     val start = url.indexOf('?')
     if (start < 0) {
         append(url)
@@ -248,7 +242,7 @@ private fun highlightParamNames(url: String): AnnotatedString = buildAnnotatedSt
     append(url.substring(0, start + 1))
     val fragment = url.indexOf('#', start).let { if (it < 0) url.length else it }
     val query = url.substring(start + 1, fragment)
-    val nameStyle = SpanStyle(color = CodeSyntax.Attr, fontWeight = FontWeight.Medium)
+    val nameStyle = SpanStyle(color = nameTint, fontWeight = FontWeight.Medium)
 
     var pos = 0
     while (pos <= query.length) {

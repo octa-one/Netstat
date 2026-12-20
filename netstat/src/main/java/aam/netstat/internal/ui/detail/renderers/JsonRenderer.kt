@@ -3,17 +3,27 @@ package aam.netstat.internal.ui.detail.renderers
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.detail.json.JsonViewer
-import aam.netstat.internal.ui.detail.json.rememberJsonDocumentState
+import aam.netstat.internal.ui.detail.rememberBodyDocuments
 import aam.netstat.internal.ui.detail.rememberBodyViewState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+
+private const val SNIFF_BYTES = 64
+
+/** The whitespace JSON allows before its first token. */
+private val LEADING_WHITESPACE = " \n\r\t".toByteArray()
 
 internal class JsonRenderer : BodyRenderer {
     override val supportsWrap: Boolean = true
 
     override fun canRender(contentType: String, body: ByteArray): Boolean {
-        return contentType.contains("json", ignoreCase = true) ||
-            (body.isNotEmpty() && (body[0] == '{'.code.toByte() || body[0] == '['.code.toByte()))
+        if (contentType.contains("json", ignoreCase = true)) return true
+        // JSON served as text/plain or with no type at all. A pretty-printed body can start with
+        // whitespace, so look at the first token rather than the first byte.
+        val first = body.asSequence().take(SNIFF_BYTES)
+            .dropWhile { it in LEADING_WHITESPACE }
+            .firstOrNull()
+        return first == '{'.code.toByte() || first == '['.code.toByte()
     }
 
     /**
@@ -26,7 +36,7 @@ internal class JsonRenderer : BodyRenderer {
         JsonViewer(
             body = body,
             state = rememberBodyViewState(params),
-            document = rememberJsonDocumentState(),
+            documents = rememberBodyDocuments(),
             modifier = modifier,
         )
     }

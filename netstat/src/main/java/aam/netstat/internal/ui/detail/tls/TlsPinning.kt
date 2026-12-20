@@ -4,8 +4,8 @@ import aam.netstat.internal.data.db.HttpResponseEntity
 import aam.netstat.internal.data.db.PinnedKeyCapture
 import aam.netstat.internal.data.db.PinningCapture
 import aam.netstat.internal.data.db.PinningSerializer
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.CardRowPadding
+import aam.netstat.internal.ui.common.NetstatSectionCard
 import aam.netstat.internal.ui.common.Pill
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
@@ -13,14 +13,12 @@ import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.RoleColors
 import aam.netstat.internal.ui.theme.RolePalette
-import aam.netstat.internal.ui.theme.SectionLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +32,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,79 +101,77 @@ internal fun pinningInfo(response: HttpResponseEntity?): PinningInfo? {
     }
 }
 
-private val EnforcedRole = RoleColors(NetstatColors.SecureDark, NetstatColors.SecureContainer)
+private val EnforcedRole: RoleColors
+    @Composable @ReadOnlyComposable
+    get() = RoleColors(NetstatColors.SecureDark, NetstatColors.SecureContainer)
 
 /** The "Certificate pinning" card of 2y/2z (enforced) and 3a (not configured). */
 @Composable
 internal fun PinningCard(info: PinningInfo, modifier: Modifier = Modifier, onCopyPin: (String) -> Unit = {}) {
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 15.dp, end = 15.dp, top = 14.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionLabel("Certificate pinning")
-            Spacer(Modifier.weight(1f))
+    // A section card, not a field group: how many pins cover this host is a runtime fact.
+    NetstatSectionCard(
+        title = "Certificate pinning",
+        modifier = modifier,
+        count = info.pins.size.takeIf { info.enforced },
+        trailing = {
             Pill(
                 text = if (info.enforced) "ENFORCED" else "NOT CONFIGURED",
                 role = if (info.enforced) EnforcedRole else RolePalette.Neutral,
-                fontSize = 10.sp,
-                horizontal = 8.dp,
-                vertical = 2.dp,
-                radius = 8.dp,
             )
-        }
+        },
+    ) {
         if (info.enforced) {
             info.pins.forEach { pin ->
-                CardRowDivider()
-                PinRow(
-                    pin = pin.pin,
-                    marker = { PinMarker(pin.matched) },
-                    caption = pinCaption(pin),
-                    captionColor = if (pin.matched == true) NetstatColors.SecureGreen else NetstatColors.TextFaint,
-                )
+                row {
+                    PinRow(
+                        pin = pin.pin,
+                        marker = { PinMarker(pin.matched) },
+                        caption = pinCaption(pin),
+                        captionColor = if (pin.matched == true) NetstatColors.SecureGreen else NetstatColors.TextFaint,
+                    )
+                }
             }
-            info.pinSetExpiry?.let { expiry ->
-                CardRowDivider()
-                PinFootnote(expiry)
-            }
+            info.pinSetExpiry?.let { expiry -> row { PinFootnote(expiry) } }
         } else {
-            CardRowDivider()
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.WarningAmber,
-                    contentDescription = null,
-                    tint = NetstatColors.Warning,
-                    modifier = Modifier.padding(top = 1.dp).size(16.dp),
-                )
-                Text(
-                    "No pins configured. Traffic to this host is trusted on the system store alone, " +
-                        "so a device-installed CA can read it.",
-                    style = NetstatType.Body.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                )
+            row {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(CardRowPadding),
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = NetstatColors.Warning,
+                        modifier = Modifier.padding(top = 1.dp).size(16.dp),
+                    )
+                    Text(
+                        "No pins configured. Traffic to this host is trusted on the system store alone, " +
+                            "so a device-installed CA can read it.",
+                        style = NetstatType.Body.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    )
+                }
             }
             info.presentedPin?.let { pin ->
-                CardRowDivider()
-                PinRow(
-                    pin = pin,
-                    marker = { PresentedPinMarker() },
-                    // Says what the value actually is, so it can be pasted into a pinner as-is.
-                    // Deliberately client-agnostic wording — :netstat core names no HTTP library.
-                    caption = "leaf public key · SPKI SHA-256, the value to pin",
-                    emphasised = false,
-                    trailing = {
-                        Text(
-                            "Copy pin",
-                            style = NetstatType.Chip.copy(color = NetstatColors.Accent),
-                            modifier = Modifier
-                                .clip(NetstatShapes.Chip)
-                                .clickable { onCopyPin(pin) }
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                        )
-                    },
-                )
+                row {
+                    PinRow(
+                        pin = pin,
+                        marker = { PresentedPinMarker() },
+                        // Says what the value actually is, so it can be pasted into a pinner as-is.
+                        // Deliberately client-agnostic wording — :netstat core names no HTTP library.
+                        caption = "leaf public key · SPKI SHA-256, the value to pin",
+                        emphasised = false,
+                        trailing = {
+                            Text(
+                                "Copy pin",
+                                style = NetstatType.Action.copy(color = NetstatColors.Accent),
+                                modifier = Modifier
+                                    .clip(NetstatShapes.Chip)
+                                    .clickable { onCopyPin(pin) }
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                            )
+                        },
+                    )
+                }
             }
         }
     }
@@ -197,7 +194,7 @@ private fun PinRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 11.dp),
+        modifier = modifier.fillMaxWidth().padding(CardRowPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
@@ -256,7 +253,7 @@ private fun pinCaption(pin: PinnedKey): String = when (pin.matched) {
 @Composable
 private fun PinFootnote(expiry: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 11.dp),
+        modifier = Modifier.fillMaxWidth().padding(CardRowPadding),
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         Spacer(Modifier.size(16.dp))

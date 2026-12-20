@@ -7,45 +7,60 @@ import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.RoleColors
 import aam.netstat.internal.ui.theme.RolePalette
-import aam.netstat.internal.ui.theme.methodColors
-import aam.netstat.internal.ui.theme.statusColors
-import aam.netstat.internal.ui.theme.tagColors
-import aam.netstat.internal.ui.theme.wsDirectionColors
+import aam.netstat.internal.ui.theme.SectionLabel
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -58,231 +73,324 @@ import androidx.compose.ui.unit.sp
 /** Redacted header/field values are stored as this sentinel by the capture pipeline. */
 internal const val REDACTION_SENTINEL = "**"
 
-private const val MASKED_DOTS = "••••••••••••"
+private const val MASKED_DOTS = "•••••••••••"
 
-/** The design's universal container: flat card surface, rounded 16dp. */
+/**
+ * How far in from a card's edge its content starts.
+ *
+ * One number, because three things have to agree on it or the card visibly comes apart: the header,
+ * the rows, and the rule between two rows ([NetstatDivider], which is inset to line up with the
+ * text it separates rather than cutting the card in half).
+ */
+internal val CardInset = 14.dp
+
+/**
+ * What a row inside a card is padded by.
+ *
+ * The rows of the app used to sit on 10, 11, 12 and 13dp depending on which screen wrote them, with
+ * no rule behind the difference — a header row and a fingerprint row are the same kind of thing and
+ * now measure the same. Rows that are *tap targets* (`NetstatDrillRow`, the list item) are not this
+ * and keep their own taller padding, since there the height is the target.
+ */
+internal val CardRowPadding = PaddingValues(horizontal = CardInset, vertical = 11.dp)
+
+/** What a card or a row that is itself a tap target is padded by: taller, since its height is the target. */
+internal val CardActionPadding = PaddingValues(horizontal = CardInset, vertical = 13.dp)
+
+/**
+ * The card *surface* — the 16dp rounding and the fill — with no opinion about what lays out on it.
+ *
+ * [NetstatCard] is the common case and stacks a column on it, but plenty of card-shaped things in
+ * the design are a `Row` (a drill row, a banner) or a `Box` (the import sheet's drop target), and
+ * before this they each re-spelled `clip(NetstatShapes.Card).background(NetstatColors.Card)` — which
+ * is how one of them ends up on a different radius from the card beside it.
+ */
+@Composable
+@ReadOnlyComposable
+internal fun Modifier.netstatCardSurface(
+    color: Color = NetstatColors.Card,
+    shape: Shape = NetstatShapes.Card,
+): Modifier = clip(shape).background(color)
+
+/** [netstatCardSurface] for the two gradient cards — the secure hero of 1j and the error banner. */
+internal fun Modifier.netstatCardSurface(
+    brush: Brush,
+    shape: Shape = NetstatShapes.Card,
+): Modifier = clip(shape).background(brush)
+
+/** The design's universal container: flat card surface, rounded 16dp, content stacked in a column. */
 @Composable
 internal fun NetstatCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    /** A secondary menu of actions on the card; only used alongside [onClick]. */
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     color: Color = NetstatColors.Card,
     shape: Shape = NetstatShapes.Card,
-    contentPadding: PaddingValues = PaddingValues(14.dp),
+    contentPadding: PaddingValues = PaddingValues(CardInset),
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val base = modifier.clip(shape).background(color)
-    val interactive = if (onClick != null) base.clickable(onClick = onClick) else base
-    Column(modifier = interactive.padding(contentPadding), content = content)
-}
-
-/** Colored pill for an HTTP method / `WS`. WS uses the 8dp chip radius; HTTP methods use 7dp. */
-@Composable
-internal fun MethodBadge(method: String?, modifier: Modifier = Modifier) {
-    val role = methodColors(method)
-    val isWs = method.equals("WS", ignoreCase = true) || method.equals("WEBSOCKET", ignoreCase = true)
-    Pill(
-        text = method?.uppercase().orEmpty(),
-        role = role,
-        fontSize = 11.sp,
-        radius = if (isWs) 8.dp else 7.dp,
-        modifier = modifier,
+    val base = modifier.netstatCardSurface(color, shape)
+    val interactive = when {
+        onClick != null && onLongClick != null -> base.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        )
+        onClick != null -> base.clickable(onClick = onClick)
+        else -> base
+    }
+    Column(
+        modifier = interactive.padding(contentPadding),
+        verticalArrangement = verticalArrangement,
+        content = content,
     )
 }
 
-/** Colored pill for a status code / `FAILED` / pending. */
-@Composable
-internal fun StatusBadge(statusCode: Int?, status: String, modifier: Modifier = Modifier) {
-    val role = statusColors(statusCode, status)
-    val label = when {
-        status == "failed" -> "FAILED"
-        // A code that arrived before the process died is still the code; only a row that never got
-        // one has nothing to show, and "···" would promise it is still coming.
-        status == "interrupted" && statusCode == null -> "—"
-        status == "in_progress" || statusCode == null -> "···"
-        else -> statusCode.toString()
-    }
-    Pill(text = label, role = role, fontSize = 12.sp, horizontal = 8.dp, modifier = modifier)
-}
+/**
+ * Declares the rows of a [NetstatSectionCard] / [NetstatRowsCard], the way `LazyListScope` declares
+ * items: the card collects them first and then draws them, which is what lets it own every rule and
+ * the air at the bottom instead of asking each screen to remember them.
+ */
+internal class NetstatCardScope internal constructor() {
 
-/** RECV/SENT direction pill for a WebSocket frame. [compact] = the smaller title-row variant. */
-@Composable
-internal fun WsDirectionBadge(
-    direction: String?,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-) {
-    val role = wsDirectionColors(direction)
-    val isSent = direction?.lowercase() in setOf("sent", "send", "outgoing")
-    Row(
-        modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(role.container)
-            .padding(horizontal = if (compact) 7.dp else 8.dp, vertical = if (compact) 2.dp else 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (!compact) {
-            Icon(
-                if (isSent) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                contentDescription = null,
-                tint = role.content,
-                modifier = Modifier.size(11.dp),
-            )
-            Spacer(Modifier.width(3.dp))
-        }
-        Text(
-            text = if (isSent) "SENT" else "RECV",
-            style = NetstatType.Badge.copy(fontSize = if (compact) 10.sp else 11.sp, color = role.content),
-        )
+    internal val rows = mutableListOf<@Composable () -> Unit>()
+
+    /**
+     * One row of the card. The card puts the rule above it — full-bleed under a header, inset
+     * between two rows — and the last row gets the bottom air. Emit as many as the data has; a
+     * card declaring none is its header alone.
+     */
+    fun row(content: @Composable () -> Unit) {
+        rows += content
     }
 }
 
 /**
- * A small color-coded tag chip (Roboto). Each tag gets a stable fg/bg from [tagColors].
- * [compact] = the list-card style (11sp, 8x3 padding); default = the detail-card style (12sp, 11x5).
+ * A card that is a header over rows — headers, cookies, query parameters, fingerprints (1e/1m/1t).
+ *
+ * The caller declares rows and nothing else. Which rule goes where and how much air the bottom edge
+ * needs are properties of the card, not of the screen using it, so they live here once: see
+ * [CardHeaderDivider] for why the first rule is full-bleed and [CardBottomSpacer] for the air.
+ *
+ * [revealed] is for the collapsible form: it animates the rows *and* their chrome, so a closed card
+ * is exactly its header with no rule dangling under it. Left at its default the card composes
+ * open and never animates — including when rows arrive late, which must not look like a tap
+ * nobody made.
  */
 @Composable
-internal fun TagChip(label: String, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val role = tagColors(label)
-    Text(
-        text = label,
-        style = NetstatType.Chip.copy(
-            fontSize = if (compact) 11.sp else 12.sp,
-            color = role.content,
-        ),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+internal fun NetstatSectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    badge: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
+    revealed: Boolean = true,
+    content: NetstatCardScope.() -> Unit,
+) {
+    val rows = NetstatCardScope().apply(content).rows
+    NetstatCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        CardSectionHeader(
+            title = title,
+            count = count,
+            leadingIcon = leadingIcon,
+            badge = badge,
+            onClick = onClick,
+            trailing = trailing,
+            action = action,
+        )
+        // The rows are revealed from the top down, clipped to the growing card rather than sliding
+        // in from somewhere: the card is the surface being opened, so nothing may be drawn outside
+        // it, and the fade keeps the first row from appearing to slam into the header.
+        AnimatedVisibility(
+            visible = revealed,
+            enter = expandVertically(
+                animationSpec = tween(CardRevealMillis, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(tween(CardRevealMillis)),
+            exit = shrinkVertically(
+                animationSpec = tween(CardRevealMillis, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(tween(CardRevealMillis)),
+        ) {
+            Column(Modifier.fillMaxWidth().background(NetstatColors.Card)) {
+                rows.forEachIndexed { index, row ->
+                    if (index == 0) CardHeaderDivider() else NetstatDivider()
+                    row()
+                }
+                if (rows.isNotEmpty()) CardBottomSpacer()
+            }
+        }
+    }
+}
+
+/**
+ * The scrolling body of a detail screen: a column of cards down the screen's gutters.
+ *
+ * Every detail screen is this, and each of them used to spell it out — the same four paddings, the
+ * same gap, the same trailing spacer. It is worth owning centrally for one of those in particular:
+ * `bottom` has to be the screen's own padding *plus* [systemBottomInset], because the window draws
+ * under the navigation bar and the last card would otherwise end beneath it. That is the rule this
+ * function exists to make unforgettable.
+ *
+ * [innerPadding] is what the scaffold hands the content lambda; it is applied outside the scroll,
+ * so the app bar insets the viewport rather than scrolling with it. Screens whose content is a
+ * separate composable are handed it through [modifier] instead and leave this alone.
+ */
+@Composable
+internal fun NetstatCardColumn(
+    modifier: Modifier = Modifier,
+    innerPadding: PaddingValues = PaddingValues(0.dp),
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
         modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(role.container)
+            .fillMaxSize()
+            .padding(innerPadding)
+            .scrollEdge(scrollState)
+            .verticalScroll(scrollState)
             .padding(
-                horizontal = if (compact) 8.dp else 11.dp,
-                vertical = if (compact) 3.dp else 5.dp,
+                start = CardInset,
+                end = CardInset,
+                top = CardInset,
+                bottom = CardInset + systemBottomInset(),
             ),
-    )
-}
-
-/** Neutral count chip: mono 11 tertiary on the grey chip surface ("6", "204 No Content"). */
-@Composable
-internal fun CountChip(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        fontFamily = MonoFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        color = RolePalette.Neutral.content,
-        maxLines = 1,
-        modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(RolePalette.Neutral.container)
-            .padding(horizontal = 7.dp, vertical = 1.dp),
-    )
-}
-
-/**
- * The design's universal toolbar chip (view toggles JSON/Raw/Hex, search-option chips):
- * mono label, accent-container when active, field grey when off.
- */
-/**
- * The mono toggle of the body toolbar: grey field when off, accent container when on. [height]
- * fixes it to the search bar's 34dp row (3d/3e), where [showCheck] also puts a check before the
- * label; left null it sizes to its padding, as the view toolbar wants.
- */
-@Composable
-internal fun TogglePill(
-    text: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    height: androidx.compose.ui.unit.Dp? = null,
-    fontSize: androidx.compose.ui.unit.TextUnit = 11.5.sp,
-    showCheck: Boolean = false,
-) {
-    val checked = active && showCheck
-    Row(
-        modifier = modifier
-            .let { if (height != null) it.height(height) else it }
-            .clip(NetstatShapes.Chip)
-            .background(if (active) NetstatColors.AccentContainer else NetstatColors.Field)
-            .clickable(onClick = onClick)
-            .padding(horizontal = if (checked) 12.dp else 13.dp, vertical = if (height == null) 4.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(CardColumnGap),
     ) {
-        if (checked) {
-            Icon(
-                Icons.Default.Check,
-                contentDescription = null,
-                tint = NetstatColors.OnAccentContainer,
-                modifier = Modifier.size(14.dp),
-            )
+        content()
+        // The design ends a screen a little short of its own bottom padding; every screen used to
+        // add this by hand and one of them always forgot.
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** What separates two cards of a [NetstatCardColumn]. */
+private val CardColumnGap = 12.dp
+
+/**
+ * Design 4b — a field group: a caps strip and its rule over a set of fields fixed at design time.
+ *
+ * The same construction as [NetstatSectionCard] and deliberately so; what differs is that there is
+ * nothing here to count and nothing to collapse, so the header carries no chrome, and the body is
+ * a block of values rather than a list of rows, so nothing is ruled off inside it. Reach for this
+ * when the fields were chosen when the screen was written — "Subject", "Certificate", "Key &
+ * signature". If the number of rows is a runtime fact, it is a [NetstatSectionCard] instead.
+ *
+ * [trailing] is the right-hand end of the strip — "12 days left".
+ */
+@Composable
+internal fun NetstatFieldGroupCard(
+    label: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    NetstatCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        CardSectionHeader(title = label, style = CardHeaderStyle.FieldGroup, trailing = trailing)
+        CardHeaderDivider()
+        Column(
+            modifier = Modifier.padding(CardInset),
+            verticalArrangement = Arrangement.spacedBy(FieldGroupGap),
+            content = content,
+        )
+    }
+}
+
+/** What separates two fields of a [NetstatFieldGroupCard]. */
+private val FieldGroupGap = 11.dp
+
+/**
+ * Design 4d — a tile: a caps caption inline above one block, with no strip and no rule.
+ *
+ * The exception to the strip-and-rule construction, and the reason that rule is about *bodies*
+ * rather than labels: a strip only makes sense over a list. One number, one chart, one cloud of
+ * chips, one code string — the caption belongs to the block and stays inside it. "Status", "Frame
+ * rate", "Subject alternative names".
+ *
+ * [trailing] is the right-hand end of the caption line — "peak 8/s".
+ */
+@Composable
+internal fun NetstatTileCard(
+    label: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    NetstatCard(modifier.fillMaxWidth()) {
+        if (trailing == null) {
+            SectionLabel(label)
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel(label)
+                Spacer(Modifier.weight(1f))
+                trailing()
+            }
         }
-        Text(
-            text = text,
-            fontFamily = MonoFamily,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = fontSize,
-            color = if (active) NetstatColors.OnAccentContainer else NetstatColors.TextTertiary,
-        )
+        Spacer(Modifier.height(TileCaptionGap))
+        Column(verticalArrangement = Arrangement.spacedBy(TileCaptionGap), content = content)
+    }
+}
+
+/** Caption to block, and block to block, inside a [NetstatTileCard]. */
+private val TileCaptionGap = 11.dp
+
+/**
+ * Design 4c — a screen section: the same caps label on the screen background, captioning a stack
+ * of cards rather than sitting inside one.
+ *
+ * The only header that lives outside a card, because it belongs to none of them — "Saved presets",
+ * "In this response". Bold 14 here would out-rank the card titles underneath it. It takes no rule
+ * for the same reason it takes no card: the gap to the stack is the boundary.
+ */
+@Composable
+internal fun NetstatScreenSection(
+    label: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionLabel(label)
+            if (count != null) Pill(count.toString())
+        }
+        content()
     }
 }
 
 /**
- * A pill with a leading dot instead of a glyph: "● LIVE" on an open stream's list row (3j),
- * "● STREAMING" on its body screen (3m). The dot is the design's own liveness mark — it reads as
- * "still happening" where a static label would not.
+ * A card that is rows and nothing else — the TLS values of 1x, the related headers of the status
+ * sheet.
+ *
+ * Its two ends are the same thing, so unlike [NetstatSectionCard] it wants no bottom air: a row
+ * pads itself equally top and bottom already.
  */
 @Composable
-internal fun DotPill(
-    text: String,
-    role: RoleColors,
+internal fun NetstatRowsCard(
     modifier: Modifier = Modifier,
-    fontSize: androidx.compose.ui.unit.TextUnit = 11.sp,
+    content: NetstatCardScope.() -> Unit,
 ) {
-    Row(
-        modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(role.container)
-            .padding(horizontal = 9.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(role.content))
-        Text(text, style = NetstatType.Badge.copy(fontSize = fontSize, color = role.content))
+    val rows = NetstatCardScope().apply(content).rows
+    NetstatCard(modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
+        rows.forEachIndexed { index, row ->
+            if (index > 0) NetstatDivider()
+            row()
+        }
     }
 }
 
-/**
- * The full-width tinted strip a list card appends when it has something to say beyond its four
- * rows: the failure line of 1b and the "2 errors · UNAUTHENTICATED" of a GraphQL 200 (3c).
- */
-@Composable
-internal fun CardNoticeStrip(
-    text: String,
-    icon: ImageVector,
-    role: RoleColors,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(NetstatShapes.Chip)
-            .background(role.container)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = role.content, modifier = Modifier.size(14.dp))
-        Spacer(Modifier.width(7.dp))
-        Text(
-            text = text,
-            fontFamily = MonoFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = role.content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
+/** How long a [NetstatSectionCard] takes to open; the chevron that turns with it shares it. */
+internal const val CardRevealMillis = 200
 
 /** Masked dots + amber "redacted" chip — how every redacted value renders (headers, fields). */
 @Composable
@@ -293,7 +401,7 @@ internal fun RedactedValue(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         MaskedDots()
-        KeyBadge("redacted", tone = RolePalette.Warn)
+        Pill("redacted", RolePalette.Warn)
     }
 }
 
@@ -307,33 +415,9 @@ internal fun MaskedDots(modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * The small qualifier chip: "decoded" / "1 of 2" (neutral), "redacted" (amber), or — with [mono] —
- * a cookie attribute like `SameSite=Lax` (1u). Roboto 10 or JetBrains Mono 10.5 on the role
- * container, 8dp radius.
- */
-@Composable
-internal fun KeyBadge(
-    text: String,
-    modifier: Modifier = Modifier,
-    tone: RoleColors = RolePalette.Neutral,
-    mono: Boolean = false,
-) {
-    Text(
-        text = text,
-        style = if (mono) {
-            NetstatType.Chip.copy(fontSize = 10.5.sp, fontFamily = MonoFamily, color = tone.content)
-        } else {
-            NetstatType.Chip.copy(fontSize = 10.sp, color = tone.content)
-        },
-        maxLines = 1,
-        modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(tone.container)
-            .padding(horizontal = if (mono) 8.dp else 6.dp, vertical = if (mono) 2.dp else 1.dp),
-    )
-}
 
+/** The empty edge around [CopyIconButton]'s glyph: an offset by it ends the glyph, not its touch target, at the card's text edge. */
+internal val CopyIconInset = 11.dp
 
 /**
  * The shared copy affordance (2k). The design draws an 18dp glyph, which on its own is far under
@@ -348,8 +432,8 @@ internal fun CopyIconButton(
     modifier: Modifier = Modifier,
     icon: ImageVector = Icons.Default.ContentCopy,
     tint: Color = NetstatColors.TextMuted,
-    iconSize: androidx.compose.ui.unit.Dp = 18.dp,
-    targetSize: androidx.compose.ui.unit.Dp = 40.dp,
+    iconSize: Dp = 18.dp,
+    targetSize: Dp = 40.dp,
 ) {
     Box(
         modifier = modifier.size(targetSize).clip(CircleShape).clickable(onClick = onClick),
@@ -364,68 +448,146 @@ internal fun CopyIconButton(
     }
 }
 
-/** The full-bleed hairline separating rows inside a card. */
+/**
+ * The one hairline in the app: between the rows of a card, between the sections of a sheet.
+ *
+ * Inset by default, because the common case is separating two rows of one card — a rule that ran
+ * edge to edge would read as the card ending there, and it would meet the 16dp corner rounding at
+ * the first and last row, which visibly shortens it. The inset is only legible if it lines up with
+ * something, so it is exactly the horizontal padding of [KeyValueRow] and [CardSectionHeader]: the
+ * rule starts where the text above it starts.
+ *
+ * Pass `inset = 0.dp` for the other job — a boundary *between* sections rather than between rows
+ * (a sheet's pinned footer, a card's last row before a group of a different kind). Those want the
+ * full bleed; an inset line there floats and reads as detached.
+ *
+ * The margins are transparent, so whatever the divider sits on shows through them — that is why a
+ * sheet only has to override the [color].
+ */
 @Composable
-internal fun CardRowDivider(modifier: Modifier = Modifier) {
-    Spacer(modifier.fillMaxWidth().height(1.dp).background(NetstatColors.Divider))
+internal fun NetstatDivider(
+    modifier: Modifier = Modifier,
+    color: Color = NetstatColors.Divider,
+    inset: Dp = DividerInset,
+) {
+    Spacer(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = inset)
+            .height(1.dp)
+            .background(color),
+    )
+}
+
+/** Matches [KeyValueRow] / [CardSectionHeader] horizontal padding — keep the three in step. */
+private val DividerInset = CardInset
+
+/**
+ * The rule directly under a card's header row — full-bleed, unlike [NetstatDivider].
+ *
+ * The header is not one of the rows: it names the card and the rule is where it ends, so it runs
+ * edge to edge and closes the header off. An inset one would read as though the header were the
+ * first row of the list under it.
+ */
+@Composable
+internal fun CardHeaderDivider(modifier: Modifier = Modifier, color: Color = NetstatColors.Divider) {
+    NetstatDivider(modifier, color = color, inset = 0.dp)
+}
+
+/**
+ * The air a card owes its bottom edge when it ends on a row.
+ *
+ * A row pads itself equally at both ends, but what sits above the first one is a [CardSectionHeader]
+ * — a [SectionHeaderHeight] target, which leaves more room over its title than a row leaves under
+ * its value — and the 16dp corner rounding takes more off the bottom of a card than off the top.
+ * Without this the last row reads as squeezed against the edge. Cards whose first and last child
+ * are both rows are already even and do not want it.
+ */
+@Composable
+internal fun CardBottomSpacer(space: Dp = CardBottomSpace) {
+    Spacer(Modifier.height(space))
+}
+
+/** What a card's last row is short of the air its header leaves at the top. */
+private val CardBottomSpace = 4.dp
+
+/**
+ * Which dressing a card header wears (design 4a–4d).
+ *
+ * Not a free choice: it follows from what is under the header, and the design's own test decides
+ * it — *can the row count change at runtime?* If yes the header is a control (it counts, it
+ * collapses) and is typeset as one; if no there is nothing to count or collapse and the header is
+ * a caption. The construction is identical either way — strip, full-bleed rule, body — so the two
+ * never fight, and the absence of chrome is the whole signal.
+ */
+internal enum class CardHeaderStyle(internal val height: Dp) {
+    /** 4a — Roboto Medium 14 over a list whose length is only known at runtime. */
+    Section(46.dp),
+
+    /** 4b — Roboto Medium 11 caps over a set of fields fixed at design time. */
+    FieldGroup(40.dp),
 }
 
 /**
  * A card's section header: title, optional [count] chip or [badge] slot, optional [leadingIcon]
  * and a trailing slot (copy / expand affordance) — "Headers 12", "Parameters 5",
  * "Body application/json 4.1 KB".
+ *
+ * Whichever [style] it wears, it is a strip with a full-bleed rule under it ([CardHeaderDivider]).
+ * That pairing is the rule the design is built on, and its converse is banned outright: a caps
+ * label sharing the body's padding column with no boundary under it reads as a field whose value
+ * failed to load.
  */
 @Composable
 internal fun CardSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     count: Int? = null,
+    style: CardHeaderStyle = CardHeaderStyle.Section,
     leadingIcon: (@Composable () -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val base = modifier.fillMaxWidth()
-    // With a trailing [CopyIconButton] the 40dp target sets the row height, so the padding shrinks
-    // to keep the design's 46dp header and the glyph optically where the 18dp icon used to sit.
-    val hasTrailing = trailing != null
+    // [SectionHeaderHeight] *is* the height, whether the header holds a bare title, a chip or a
+    // 40dp copy button. So the vertical padding is only the clearance that button needs inside it,
+    // and everything shorter is centred by the constraint; real padding on top of the constraint
+    // made a header as tall as its content plus 26dp, which a chip or a wrapped title overflowed.
+    //
+    // Horizontally the two trailing slots do differ: an [action] is a 40dp target carrying its own
+    // optical inset, a [trailing] chip carries none and is inset like any other content.
     Row(
         modifier = (if (onClick != null) base.clickable(onClick = onClick) else base)
+            .heightIn(min = style.height)
             .padding(
-                start = 14.dp,
-                end = if (hasTrailing) 3.dp else 14.dp,
-                top = if (hasTrailing) 3.dp else 13.dp,
-                bottom = if (hasTrailing) 3.dp else 13.dp,
+                start = CardInset,
+                end = if (action != null) SectionHeaderClearance else CardInset,
+                top = SectionHeaderClearance,
+                bottom = SectionHeaderClearance,
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         leadingIcon?.invoke()
-        Text(title, style = NetstatType.CardTitle)
-        if (count != null) CountChip(count.toString())
+        when (style) {
+            CardHeaderStyle.Section -> Text(title, style = NetstatType.CardTitle)
+            CardHeaderStyle.FieldGroup -> SectionLabel(title)
+        }
+        if (count != null) Pill(count.toString())
         badge?.invoke()
         Spacer(Modifier.weight(1f))
         trailing?.invoke()
+        action?.invoke()
     }
 }
 
-/** The blue content-type chip that labels a body ("application/json") — 1e/1f/2c–2g. */
-@Composable
-internal fun ContentTypePill(contentType: String, modifier: Modifier = Modifier) {
-    Text(
-        text = contentType,
-        fontFamily = MonoFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        color = NetstatColors.RequestBlue,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .clip(NetstatShapes.Chip)
-            .background(NetstatColors.RequestBlueContainer)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
-}
+/** The design's card-header height (1e/1m) — one number, whatever the header holds. */
+private val SectionHeaderHeight = 46.dp
+
+/** What the 40dp copy button needs to clear [SectionHeaderHeight]; everything shorter is centred. */
+private val SectionHeaderClearance = 3.dp
 
 /**
  * The single key/value row anatomy of the design: a fixed-width mono key beside a flexible value,
@@ -433,7 +595,7 @@ internal fun ContentTypePill(contentType: String, modifier: Modifier = Modifier)
  * cards (1o), the query parameters of 1t and the cookies of 1u, so the 138dp key column and the
  * row padding are defined once. A value equal to [REDACTION_SENTINEL] renders as [RedactedValue].
  *
- * Callers stack these inside a [NetstatCard] separated by [CardRowDivider] hairlines.
+ * Callers stack these inside a [NetstatCard] separated by [NetstatDivider] hairlines.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -441,13 +603,13 @@ internal fun KeyValueRow(
     name: String,
     value: String,
     modifier: Modifier = Modifier,
-    keyWidth: androidx.compose.ui.unit.Dp = 138.dp,
+    keyWidth: Dp = 138.dp,
     tags: List<String> = emptyList(),
     tagTone: RoleColors = RolePalette.Neutral,
 ) {
     val redacted = value == REDACTION_SENTINEL
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = modifier.fillMaxWidth().padding(CardRowPadding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         // A row carrying chips centres them against the value; a plain one top-aligns so the key
         // stays on the first line of a value that wraps.
@@ -468,7 +630,7 @@ internal fun KeyValueRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(value, style = NetstatType.Meta.copy(color = NetstatColors.TextPrimary))
-                tags.forEach { KeyBadge(it, tone = tagTone) }
+                tags.forEach { Pill(it, tagTone) }
             }
         }
     }
@@ -480,9 +642,23 @@ internal fun HeaderValueRow(
     name: String,
     values: List<String>,
     modifier: Modifier = Modifier,
-    keyWidth: androidx.compose.ui.unit.Dp = 138.dp,
+    keyWidth: Dp = 138.dp,
 ) {
     KeyValueRow(name = name, value = values.joinToString(", "), modifier = modifier, keyWidth = keyWidth)
+}
+ 
+/**
+ * Stat cells side by side, all as tall as the tallest: a value may be larger, or wrap, in one of them.
+ * Each cell takes the modifier it is handed.
+ */
+@Composable
+internal fun StatRow(modifier: Modifier = Modifier, content: @Composable RowScope.(cell: Modifier) -> Unit) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        content(Modifier.weight(1f).fillMaxHeight())
+    }
 }
 
 /**
@@ -499,9 +675,9 @@ internal fun StatCell(
     value: String,
     modifier: Modifier = Modifier,
     valueColor: Color = NetstatColors.TextPrimary,
-    valueFontSize: androidx.compose.ui.unit.TextUnit = 17.sp,
-    valueFontFamily: androidx.compose.ui.text.font.FontFamily = MonoFamily,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    valueFontSize: TextUnit = 17.sp,
+    valueFontFamily: FontFamily = MonoFamily,
+    leadingIcon: ImageVector? = null,
     valueSuffix: String? = null,
     valueSuffixColor: Color? = null,
 ) {
@@ -509,7 +685,7 @@ internal fun StatCell(
         modifier = modifier
             .clip(NetstatShapes.Card)
             .background(NetstatColors.Card)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(CardActionPadding),
     ) {
         Text(text = label.uppercase(), style = NetstatType.SectionLabel)
         Spacer(Modifier.height(5.dp))
@@ -548,78 +724,7 @@ internal fun StatCell(
     }
 }
 
-/**
- * Base colored chip: mono bold text on a [RoleColors] container. Also the design's small
- * status chip (WS "101", pinning "ENFORCED", GET method chips outside the list card).
- */
-@Composable
-internal fun Pill(
-    text: String,
-    role: RoleColors,
-    fontSize: androidx.compose.ui.unit.TextUnit,
-    modifier: Modifier = Modifier,
-    horizontal: androidx.compose.ui.unit.Dp = 7.dp,
-    vertical: androidx.compose.ui.unit.Dp = 3.dp,
-    radius: androidx.compose.ui.unit.Dp = 7.dp,
-    fontWeight: FontWeight = FontWeight.Bold,
-    /** Struck through for a clause an import refused — 3p's "Rejected · ignored" chips. */
-    textDecoration: androidx.compose.ui.text.style.TextDecoration? = null,
-) {
-    Text(
-        text = text,
-        style = NetstatType.Badge.copy(
-            fontSize = fontSize,
-            fontWeight = fontWeight,
-            color = role.content,
-            textDecoration = textDecoration,
-        ),
-        maxLines = 1,
-        modifier = modifier
-            .clip(RoundedCornerShape(radius))
-            .background(role.container)
-            .padding(horizontal = horizontal, vertical = vertical),
-    )
-}
-
 // --- Previews ---
-
-@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
-@Composable
-private fun BadgesPreview() {
-    NetstatTheme {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MethodBadge("GET")
-                MethodBadge("POST")
-                MethodBadge("DELETE")
-                MethodBadge("WS")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusBadge(200, "success")
-                StatusBadge(404, "success")
-                StatusBadge(null, "failed")
-                StatusBadge(null, "in_progress")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TagChip("api-v1")
-                TagChip("write", compact = true)
-                CountChip("6")
-                CountChip("204 No Content")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WsDirectionBadge("sent")
-                WsDirectionBadge("received")
-                WsDirectionBadge("received", compact = true)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TogglePill("JSON", active = true, onClick = {})
-                TogglePill("Raw", active = false, onClick = {})
-                TogglePill("Hex", active = false, onClick = {})
-            }
-            RedactedValue()
-        }
-    }
-}
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
@@ -633,19 +738,99 @@ private fun NetstatCardPreview() {
     }
 }
 
+/**
+ * Every card shape of the design system down one screen — designs 4a–4d.
+ *
+ * The first four are [NetstatSectionCard] (4a) and show what its header has to absorb — a bare
+ * title, a count, a chip, a 40dp copy button — while staying one height. Then [NetstatFieldGroupCard]
+ * (4b), the same strip and rule in caps with no chrome, and [NetstatTileCard] (4d), the exception
+ * that keeps its caption inline because its body is one block rather than a list.
+ *
+ * What decides which is the design's test, in order: does it caption more than one card
+ * ([NetstatScreenSection]); is the body one block (4d); can the row count change at runtime (4a);
+ * otherwise 4b.
+ */
+@Preview(showBackground = true, backgroundColor = 0xFFFBFBFE, heightDp = 720)
+@Composable
+private fun NetstatCardShapesPreview() {
+    val values = listOf("application/json", "no-cache")
+    NetstatTheme {
+        Column(
+            Modifier.background(NetstatColors.Screen).padding(CardInset),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Title, bare: nothing but the name and its count.
+            NetstatSectionCard(title = "Headers", count = 2) {
+                values.forEachIndexed { i, v -> row { KeyValueRow(name = "header-$i", value = v) } }
+            }
+            // Title with a 40dp tap target — the row's padding gets out of its way.
+            NetstatSectionCard(
+                title = "Parameters",
+                count = 1,
+                action = { CopyIconButton(contentDescription = "Copy", onClick = {}) },
+            ) {
+                row { KeyValueRow(name = "utm_source", value = "newsletter") }
+            }
+            // Title with a chip: inset like content, not like a tap target.
+            NetstatSectionCard(
+                title = "Upgrade request",
+                count = null,
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.ArrowUpward,
+                        contentDescription = null,
+                        tint = RolePalette.Green.content,
+                        modifier = Modifier.size(17.dp),
+                    )
+                },
+                trailing = { Pill("GET") },
+            ) {
+                row { KeyValueRow(name = "connection", value = "Upgrade") }
+            }
+            // The TLS cards: rows under a title, like every other list.
+            NetstatSectionCard(title = "Fingerprints") {
+                row { KeyValueRow(name = "SHA-256", value = "AA:BB:CC:DD") }
+            }
+            NetstatSectionCard(
+                title = "Certificate pinning",
+                trailing = {
+                    Pill("ENFORCED", RolePalette.Green)
+                },
+            ) {
+                row { KeyValueRow(name = "leaf", value = "sha256/AAAA…") }
+            }
+            // 4b — a field group: same strip and rule, caps and no chrome, because the fields
+            // were chosen when the screen was written.
+            NetstatFieldGroupCard("Subject") {
+                Text("CN = api.example.com", style = NetstatType.Value)
+                Text("O = Example Ltd", style = NetstatType.Value)
+            }
+            // 4d — a tile: one block, so the caption stays inline and takes no rule.
+            NetstatTileCard("Duration", trailing = { Text("p95", style = NetstatType.Meta) }) {
+                Text("142 ms", style = NetstatType.Value)
+            }
+            // No header at all: both ends are rows, so no bottom air is added.
+            NetstatRowsCard {
+                row { KeyValueRow(name = "Protocol", value = "TLS 1.3") }
+                row { KeyValueRow(name = "Cipher", value = "AES_128_GCM") }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable
 private fun StatCellPreview() {
     NetstatTheme {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCell(label = "Duration", value = "142", valueSuffix = "ms", modifier = Modifier.weight(1f))
+        StatRow(Modifier.padding(12.dp)) { cell ->
+            StatCell(label = "Duration", value = "142", valueSuffix = "ms", modifier = cell)
             StatCell(
                 label = "Opcode",
                 value = "text",
                 valueSuffix = "0x1",
                 valueSuffixColor = NetstatColors.TextMuted,
                 valueFontSize = 15.sp,
-                modifier = Modifier.weight(1f),
+                modifier = cell,
             )
         }
     }

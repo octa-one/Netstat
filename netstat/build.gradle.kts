@@ -7,13 +7,12 @@ plugins {
 android {
     namespace = "aam.netstat"
     compileSdk {
-        version = release(36) {
-            minorApiLevel = 1
-        }
+        version = release(37)
     }
     defaultConfig {
         minSdk = 28
         consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -27,7 +26,19 @@ android {
         // could not read, a built-in a saved name shadows). Without this, android.util.Log throws
         // "not mocked" and the refusal path — the one worth testing — is the one that cannot run.
         unitTests.isReturnDefaultValues = true
+        // The UI tests wait on content, not on transitions; animations only make them slower.
+        animationsDisabled = true
     }
+}
+
+kotlin {
+    // A public-library surface: nothing becomes API by default. Every public declaration says so.
+    explicitApi()
+
+    // No ABI dump yet: KGP's `abiValidation` is not wired under AGP built-in Kotlin (KGP 2.4.21 /
+    // AGP 9.4.1): its setup action only runs from the kotlin-android/jvm/multiplatform plugins, so the
+    // dump comes out empty and `checkKotlinAbi` passes on any change. Turn it on once KGP supports
+    // built-in Kotlin, and confirm `api/*.api` is not empty before trusting it.
 }
 
 dependencies {
@@ -79,4 +90,14 @@ dependencies {
 
     // Unit tests (JVM only) for the text-search engine
     testImplementation(libs.junit)
+
+    // Storage tests: the repository's SQL against a real (in-memory) SQLite, on a device
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.junit)
+    // UI smoke tests: the real NetstatActivity, driven through Compose semantics. No
+    // ui-test-manifest — that would ship a test activity in the library's debug variant, and the
+    // tests launch NetstatActivity, which the library's own manifest declares.
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }

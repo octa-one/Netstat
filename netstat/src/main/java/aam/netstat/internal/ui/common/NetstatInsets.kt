@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /**
  * Edge-to-edge, in one rule: **the window is the screen**, and the bottom system bar is something
@@ -47,18 +49,29 @@ internal fun Modifier.aboveSystemBottom(): Modifier =
     windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
 
 /**
- * Bottom spacing for a modal sheet: the navigation bar, unless the keyboard is up and already
- * covering it.
+ * `contentWindowInsets` for a `ModalBottomSheet`: none, the content pads itself with [sheetContent].
  *
- * A raw value rather than [aboveSystemBottom], because a sheet lives in its own window and the
- * insets reported inside it are already spent — `windowInsetsPadding` there measures zero and the
- * footer ends up under the bar.
+ * The default pads the top by as much of the status bar as the sheet covers *where it is now*. Its
+ * height then depends on its position and its position on its height: thrown to the top, a sheet
+ * never settled again and shook on every frame.
+ */
+internal val SheetWindowInsets: @Composable () -> WindowInsets = { WindowInsets(0) }
+
+/**
+ * The size and bottom spacing of a sheet's content: at most 92% of the window, so that it stays
+ * below the status bar, all of that with [fill], and clear of the keyboard and the navigation bar.
+ * A sheet is a bounded surface, so unlike a screen it pads rather than draws under the bar.
  */
 @Composable
-internal fun sheetBottomSpacing(): Dp {
-    val keyboard = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    return if (keyboard > 0.dp) 0.dp else systemBottomInset()
-}
+internal fun Modifier.sheetContent(fill: Boolean = false): Modifier = this
+    .layout { measurable, constraints ->
+        val max = (constraints.maxHeight * SHEET_HEIGHT).roundToInt()
+        val placeable = measurable.measure(constraints.copy(minHeight = if (fill) max else 0, maxHeight = max))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    .aboveSystemBottom()
+
+private const val SHEET_HEIGHT = 0.92f
 
 /**
  * `contentWindowInsets` for a Netstat Scaffold **with an app bar**: the sides stay reserved, the top

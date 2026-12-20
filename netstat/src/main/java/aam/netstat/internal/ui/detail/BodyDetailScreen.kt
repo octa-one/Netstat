@@ -1,15 +1,19 @@
 package aam.netstat.internal.ui.detail
 
 import aam.netstat.internal.data.db.HttpResponseEntity
-import aam.netstat.internal.data.db.TransactionKind
 import aam.netstat.internal.di.bodyDetailFactory
+import aam.netstat.internal.export.cutBodyNote
+import aam.netstat.internal.export.missingBodyNote
 import aam.netstat.internal.ui.common.BodyNoticeBanner
-import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.CopyIconInset
+import aam.netstat.internal.ui.common.IconToggle
+import aam.netstat.internal.ui.common.NetstatMenu
+import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.bodySizeLabel
+import aam.netstat.internal.ui.common.CardHeaderDivider
 import aam.netstat.internal.ui.common.CardSectionHeader
 import aam.netstat.internal.ui.common.ContentTypePill
 import aam.netstat.internal.ui.common.CopyIconButton
-import aam.netstat.internal.ui.common.CountChip
-import aam.netstat.internal.ui.common.DotPill
 import aam.netstat.internal.ui.common.HeadersCard
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatMenuItem
@@ -21,10 +25,11 @@ import aam.netstat.internal.ui.common.SearchIconButton
 import aam.netstat.internal.ui.common.TogglePill
 import aam.netstat.internal.ui.common.aboveSystemBottom
 import aam.netstat.internal.ui.common.formatDuration
-import aam.netstat.internal.ui.common.formatElapsed
 import aam.netstat.internal.ui.common.formatSize
 import aam.netstat.internal.ui.common.httpReasonPhrase
+import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.rememberCopyAction
+import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.renderers.BodyView
 import aam.netstat.internal.ui.detail.renderers.HEX_LABEL
@@ -32,16 +37,14 @@ import aam.netstat.internal.ui.detail.renderers.JsonRenderer
 import aam.netstat.internal.ui.detail.renderers.RAW_LABEL
 import aam.netstat.internal.ui.preview.PreviewData
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import aam.netstat.internal.ui.theme.RolePalette
 import aam.netstat.internal.ui.theme.statusColors
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,24 +54,25 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -88,11 +92,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Height the floating search card steals from the code area while it is open (design 3d). */
-private val SearchBarInset = 100.dp
+/** Room the floating search card takes over the bottom of a body, so the last row clears it. */
+internal val SearchBarInset = 100.dp
 
 /**
  * How far the status strip and the headers card have been scrolled out of the way.
@@ -103,8 +107,8 @@ private val SearchBarInset = 100.dp
  * brings a scroll container this screen has never seen). What joins them is nested scroll — an
  * upward drag anywhere is spent on the header chunk first, and only what is left over reaches the
  * body. The column holding all three is measured taller than the screen by exactly the chunk's
- * height and slid up, so the body card is a full viewport tall from the start and never resizes
- * mid-gesture.
+ * height and slid up, so the body card is sized once — a viewport less [HeaderBodyGap], the strip
+ * the collapse leaves behind — and never resizes mid-gesture.
  *
  * Two gestures arrive, and both end here: a drag over the body's own scroll region comes in
  * through [connection], a drag anywhere else through [scrollableDelta] — which is what keeps the
@@ -115,9 +119,11 @@ private val SearchBarInset = 100.dp
 private class CollapsingHeaderState {
 
     /**
-     * Height of the header chunk — everything the body can be scrolled over. Deliberately not
-     * snapshot state: [CollapsingHeaderLayout] writes it during measurement and only the gestures
-     * read it, so making it observable would buy an invalidation nobody wants.
+     * How far the header chunk can travel — its height less [HeaderBodyGap], so a full collapse
+     * takes the last headers row out of sight and stops there rather than running the gap out too
+     * and parking the body card against the app bar. Deliberately not snapshot state:
+     * [CollapsingHeaderLayout] writes it during measurement and only the gestures read it, so
+     * making it observable would buy an invalidation nobody wants.
      */
     var maxOffset: Int = 0
         private set
@@ -126,9 +132,13 @@ private class CollapsingHeaderState {
     var offset by mutableFloatStateOf(0f)
         private set
 
-    fun measured(height: Int) {
-        maxOffset = height
-        offset = offset.coerceIn(0f, height.toFloat())
+    /** Whether any of the chunk is behind the app bar. Derived: a drag moves [offset] every frame. */
+    val scrolled by derivedStateOf { offset > 0f }
+
+    /** [travel] is already the chunk's height less the gap — see [maxOffset]. */
+    fun measured(travel: Int) {
+        maxOffset = travel
+        offset = offset.coerceIn(0f, travel.toFloat())
     }
 
     /** Puts the headers away with no gesture — what opening the search card does. */
@@ -164,8 +174,18 @@ private class CollapsingHeaderState {
 }
 
 /**
- * [header] over [body], where the header is as tall as it wants and the body is exactly one
- * viewport, both sliding up by [CollapsingHeaderState.offset].
+ * The gap between the header chunk and the body card, and the one thing the collapse leaves behind:
+ * the chunk travels until its last row is out of sight and stops, so the body card keeps the same
+ * distance from the app bar that it had from the headers. It is therefore also what the body is
+ * shorter than the viewport by — the two are the same number and are read from here by both, since
+ * a body sized to the whole viewport would lose its last [HeaderBodyGap] under the bottom edge once
+ * the chunk stopped short.
+ */
+private val HeaderBodyGap = 12.dp
+
+/**
+ * [header] over [body], where the header is as tall as it wants and the body is one viewport less
+ * [HeaderBodyGap], both sliding up by [CollapsingHeaderState.offset].
  *
  * One measure pass, and that is the point. Expressed as a Column it takes two: the header's height
  * is what the column has to add to the screen, so the column cannot be sized until the header is
@@ -182,11 +202,15 @@ private fun CollapsingHeaderLayout(
     body: @Composable () -> Unit,
 ) {
     Layout(contents = listOf(header, body), modifier = modifier) { (headerOnly, bodyOnly), constraints ->
+        val gap = HeaderBodyGap.roundToPx()
         val headerPlaceable = headerOnly.first()
             .measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        // The gap is the body's, not the viewport's: it stays on screen after the collapse, so the
+        // body has that much less to live in and is measured that way once, here.
+        val bodyHeight = (constraints.maxHeight - gap).coerceAtLeast(0)
         val bodyPlaceable = bodyOnly.first()
-            .measure(constraints.copy(minHeight = constraints.maxHeight, maxHeight = constraints.maxHeight))
-        state.measured(headerPlaceable.height)
+            .measure(constraints.copy(minHeight = bodyHeight, maxHeight = bodyHeight))
+        state.measured((headerPlaceable.height - gap).coerceAtLeast(0))
         layout(constraints.maxWidth, constraints.maxHeight) {
             // Read in placement, not measurement: a drag re-places, it does not re-measure.
             val offset = state.offset.roundToInt()
@@ -222,7 +246,13 @@ internal fun BodyDetailScreen(
     }
     val request = currentDetail.request
     val response = currentDetail.response
-    val bodySize = if (isRequest) request?.size ?: 0L else response?.size ?: 0L
+    val bodySize = if (isRequest) request?.bodySizeLabel() else response?.bodySizeLabel()
+    // Only the start of the body was kept, and nothing below looks cut.
+    val cutNote = when {
+        isRequest -> request?.takeIf { it.truncated }?.let { cutBodyNote(it.size, it.fullSize) }
+        else -> response?.takeIf { it.truncated }?.let { cutBodyNote(it.size, it.fullSize) }
+    }
+    val omittedNote = if (isRequest) request?.missingBodyNote() else null
     val headers = payload.headers
 
     val copy = rememberCopyAction()
@@ -233,32 +263,27 @@ internal fun BodyDetailScreen(
     // affordances all drop away and the header states the status that explains the absence.
     val hasBody = payload.hasBody
     val emptyStatusLabel = if (isRequest) null else emptyBodyStatusLabel(response?.statusCode)
+    // Capture keeps what the app reads; where the app let go early, the body on screen is partial.
+    val closedAt = if (isRequest) null else response?.bodyClosedAt
 
     val views = payload.views
     // The pills a body can be read as change with the body, not with the screen: point the state at
     // the first one, and drop a selection this payload has no pill for.
     LaunchedEffect(views) {
         state.defaultView(views.firstOrNull()?.label)
-        state.reconcileView(views.map { it.label })
+        state.reconcileView((views + payload.otherViews).map { it.label })
     }
-    val view = views.firstOrNull { it.label == state.selectedLabel } ?: views.firstOrNull()
+    val view = payload.viewFor(state.selectedLabel)
 
     val requestLine = request?.let { "${it.method} ${it.path}" } ?: ""
     val copyBody = {
         viewModel.copyBody { body ->
-            copy(body, if (isRequest) "Request body copied" else "Response body copied")
+            copy(body)
         }
     }
 
     // Search follows the selected view, not the body: the hex dump (2b/2g) and the image preview
     // (2c) have nothing to search, so their chunks show neither the FAB nor the search card.
-    // A response still arriving (design 3m). Derived from the row, never from the bytes: a stream
-    // that ended and one that is between events are byte-identical on disk.
-    val streaming = !isRequest &&
-        currentDetail.transaction.kind == TransactionKind.SSE &&
-        currentDetail.transaction.closedAt == null &&
-        currentDetail.transaction.status != "failed"
-
     val canSearch = hasBody && view?.supportsSearch() == true
     val searchActive = state.searchOpen && canSearch
 
@@ -293,6 +318,7 @@ internal fun BodyDetailScreen(
                 // The column below is taller than this box by the header chunk; without this it
                 // would draw over the app bar and under the search card while it slides.
                 .clipToBounds()
+                .scrollEdge(headerScroll.scrolled)
                 // Order matters: nestedScroll first makes the connection the parent of scrollable,
                 // so a body list's leftovers reach scrollable (which expands the headers) and are
                 // reported consumed — never spent twice.
@@ -311,18 +337,16 @@ internal fun BodyDetailScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                 header = {
                     Column(
-                        // The 12dp gap belongs to the chunk, not between it and the body: a collapse
-                        // that left the gap behind would park the body card 12dp below the top.
-                        modifier = Modifier.padding(top = 14.dp, bottom = 12.dp),
+                        // The gap belongs to the chunk so that it slides with it, and the layout
+                        // stops the slide with exactly that much left — the body card ends up as
+                        // far below the app bar as it was below the headers.
+                        modifier = Modifier.padding(top = 14.dp, bottom = HeaderBodyGap),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (!isRequest && response != null) {
                             StatusStripCard(
                                 response = response,
                                 status = currentDetail.transaction.status,
-                                streaming = streaming,
-                                streamedFor = currentDetail.transaction.let { it.closedAt?.minus(it.timestamp) },
-                                startedAt = currentDetail.transaction.timestamp,
                             )
                         }
                         HeadersCard(
@@ -337,8 +361,9 @@ internal fun BodyDetailScreen(
                                     CopyIconButton(
                                         contentDescription = "Copy headers",
                                         onClick = {
-                                            copy(headers.joinToString("\n") { (n, v) -> "$n: ${v.joinToString(", ")}" }, "Headers copied")
+                                            copy(headers.joinToString("\n") { (n, v) -> "$n: ${v.joinToString(", ")}" })
                                         },
+                                        modifier = Modifier.offset(x = CopyIconInset),
                                     )
                                 }
                             },
@@ -349,8 +374,7 @@ internal fun BodyDetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(NetstatShapes.Card)
-                            .background(NetstatColors.Card),
+                            .netstatCardSurface(),
                     ) {
                         BodyCardHeader(
                             contentType = payload.contentType,
@@ -363,9 +387,20 @@ internal fun BodyDetailScreen(
                         // the card is its header over the empty state and nothing else.
                         if (hasBody && view != null) {
                             when {
+                                closedAt != null -> BodyNoticeBanner(
+                                    tone = NoticeTone.Warning,
+                                    icon = Icons.Outlined.Info,
+                                    text = "The app stopped reading after ${formatSize(closedAt)}. " +
+                                        "The rest of the body was not captured.",
+                                )
+                                cutNote != null -> BodyNoticeBanner(
+                                    tone = NoticeTone.Warning,
+                                    icon = Icons.Outlined.Info,
+                                    text = "$cutNote The limit is maxBodySize in NetstatConfig.",
+                                )
                                 // Only while the unsearchable hex view is up: on Raw the search bar
                                 // comes back, and a notice denying it would contradict the screen.
-                                payload.binary && !canSearch -> BodyNoticeBanner(
+                                payload.binary && view.label == HEX_LABEL -> BodyNoticeBanner(
                                     tone = NoticeTone.Neutral,
                                     icon = Icons.Outlined.SearchOff,
                                     text = "Search is not available for binary content. " +
@@ -377,9 +412,10 @@ internal fun BodyDetailScreen(
                                     text = "Too large for the JSON tree — showing plain text. Search still works.",
                                 )
                             }
-                            CardRowDivider()
+                            CardHeaderDivider()
                             ViewToggleRow(
                                 views = views,
+                                otherViews = payload.otherViews,
                                 selected = view.label,
                                 onSelect = { state.selectView(it) },
                                 showWrap = view.supportsWrap(),
@@ -392,17 +428,17 @@ internal fun BodyDetailScreen(
                             bytes = payload.bytes,
                             file = payload.file,
                             state = state,
-                            json = viewModel.json,
+                            documents = viewModel.documents,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             bottomInset = (if (searchActive) SearchBarInset else 0.dp) + systemBottomInset(),
                             showLineFooter = view?.label == TEXT_LABEL,
-                            emptyTitle = emptyBodyTitle(isRequest),
-                            emptyMessage = emptyBodyMessage(
+                            emptyTitle = if (omittedNote != null) "Body not captured" else emptyBodyTitle(isRequest, unread = closedAt != null),
+                            emptyMessage = omittedNote ?: emptyBodyMessage(
                                 isRequest = isRequest,
                                 statusCode = response?.statusCode,
                                 contentLength = payload.contentLength,
+                                unread = closedAt != null,
                             ),
-                            streaming = streaming,
                         )
                     }
                 },
@@ -441,7 +477,7 @@ internal fun BodyDetailScreen(
  * faint right-aligned mode label.
  */
 @Composable
-private fun BodySearchBar(
+internal fun BodySearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     matchCount: Int,
@@ -486,20 +522,11 @@ private fun BodySearchBar(
     )
 }
 
-/**
- * 1f status strip: "{code} {reason}" pill + duration · size.
- *
- * A stream (3m) replaces both halves: the code says 200 from the first byte and stays there for
- * minutes, so what matters is that it is still open and how long it has been — the "● STREAMING"
- * pill and a running age, or the lifetime it ended up with.
- */
+/** 1f status strip: "{code} {reason}" pill + duration · size. */
 @Composable
 private fun StatusStripCard(
     response: HttpResponseEntity,
     status: String,
-    streaming: Boolean = false,
-    streamedFor: Long? = null,
-    startedAt: Long = 0L,
 ) {
     val role = statusColors(response.statusCode, status)
     val phrase = httpReasonPhrase(response.statusCode)
@@ -507,44 +534,15 @@ private fun StatusStripCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.Card)
+            .netstatCardSurface()
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (streaming) {
-            DotPill("STREAMING", RolePalette.Green, fontSize = 12.sp)
-        } else {
-            Text(
-                text = label,
-                style = NetstatType.BadgeLarge.copy(color = role.content),
-                modifier = Modifier
-                    .clip(NetstatShapes.Chip)
-                    .background(role.container)
-                    .padding(horizontal = 9.dp, vertical = 3.dp),
-            )
-        }
+        Pill(label, role, fontSize = 12.sp)
         Spacer(Modifier.weight(1f))
-        val meta = when {
-            streaming -> "${streamAge(startedAt)} · ${formatSize(response.size)}"
-            streamedFor != null -> "${formatDuration(streamedFor)} · ${formatSize(response.size)}"
-            else -> "${response.durationMs} ms · ${formatSize(response.size)}"
-        }
-        Text(text = meta, style = NetstatType.Meta)
+        val size = response.bodySizeLabel() ?: formatSize(0L)
+        Text(text = "${formatDuration(response.durationMs)} · $size", style = NetstatType.Meta)
     }
-}
-
-/** Ticks the open stream's age in the status strip. */
-@Composable
-private fun streamAge(startedAt: Long): String {
-    var now by remember(startedAt) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(startedAt) {
-        while (true) {
-            delay(1000)
-            now = System.currentTimeMillis()
-        }
-    }
-    return formatElapsed((now - startedAt).coerceAtLeast(0L))
 }
 
 /**
@@ -555,7 +553,7 @@ private fun streamAge(startedAt: Long): String {
 @Composable
 private fun BodyCardHeader(
     contentType: String?,
-    bodySize: Long,
+    bodySize: String?,
     hasBody: Boolean,
     emptyLabel: String?,
     onCopy: () -> Unit,
@@ -564,13 +562,13 @@ private fun BodyCardHeader(
         title = "Body",
         badge = {
             if (!hasBody) {
-                emptyLabel?.let { CountChip(it) }
+                emptyLabel?.let { Pill(it) }
             } else {
                 if (!contentType.isNullOrBlank()) ContentTypePill(shortContentType(contentType))
-                if (bodySize > 0) Text(formatSize(bodySize), style = NetstatType.Meta.copy(fontSize = 11.sp))
+                if (bodySize != null) Text(bodySize, style = NetstatType.Meta.copy(fontSize = 11.sp))
             }
         },
-        trailing = if (!hasBody) {
+        action = if (!hasBody) {
             null
         } else {
             { CopyIconButton(contentDescription = "Copy body", onClick = onCopy) }
@@ -580,49 +578,58 @@ private fun BodyCardHeader(
 
 /**
  * The body toolbar: the view pills the content type resolved to, and the 30dp wrap-lines button at
- * the right end (design 1e/1f/2e/2f — hidden for hex, image and form views).
+ * the right end (design 1e/1f/2e/2f — hidden for hex, image and form views). The last pill is a menu
+ * of [otherViews], for a body whose content type is wrong; it carries the name of the one picked.
+ * The pills scroll sideways, since a small phone has no room for all of them.
  */
 @Composable
-private fun ViewToggleRow(
+internal fun ViewToggleRow(
     views: List<BodyView>,
     selected: String,
     onSelect: (String) -> Unit,
     showWrap: Boolean,
     wrapLines: Boolean,
     onToggleWrap: () -> Unit,
+    otherViews: List<BodyView> = emptyList(),
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().background(NetstatColors.Screen).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             views.forEach { entry ->
                 TogglePill(entry.label, entry.label == selected, onClick = { onSelect(entry.label) })
             }
-        }
-        Spacer(Modifier.weight(1f))
-        if (showWrap) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(NetstatShapes.Chip)
-                    .background(if (wrapLines) NetstatColors.AccentContainer else NetstatColors.Field)
-                    .clickable(onClick = onToggleWrap),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.WrapText,
-                    contentDescription = "Wrap lines",
-                    tint = if (wrapLines) NetstatColors.OnAccentContainer else NetstatColors.TextTertiary,
-                    modifier = Modifier.size(17.dp),
-                )
+            if (otherViews.isNotEmpty()) {
+                var open by remember { mutableStateOf(false) }
+                val forced = otherViews.firstOrNull { it.label == selected }
+                Box {
+                    TogglePill(
+                        text = forced?.label ?: "More",
+                        active = forced != null,
+                        onClick = { open = true },
+                        opensMenu = true,
+                    )
+                    NetstatMenu(expanded = open, onDismissRequest = { open = false }) {
+                        otherViews.forEach { entry ->
+                            NetstatMenuItem("View as ${entry.label}", onClick = { open = false; onSelect(entry.label) })
+                        }
+                    }
+                }
             }
+        }
+        if (showWrap) {
+            IconToggle(Icons.AutoMirrored.Filled.WrapText, "Wrap lines", active = wrapLines, onClick = onToggleWrap)
         }
     }
 }
 
 /** Views whose content is text the wrap toggle can reflow (2b/2c/2d hide the button). */
-private fun BodyView.supportsWrap(): Boolean =
+internal fun BodyView.supportsWrap(): Boolean =
     label == RAW_LABEL || label == TEXT_LABEL || renderer?.supportsWrap == true
 
 /**
@@ -660,12 +667,11 @@ private fun EmptyBodyCardPreview() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(14.dp)
-                .clip(NetstatShapes.Card)
-                .background(NetstatColors.Card),
+                .netstatCardSurface(),
         ) {
             BodyCardHeader(
                 contentType = null,
-                bodySize = 0L,
+                bodySize = null,
                 hasBody = false,
                 emptyLabel = emptyBodyStatusLabel(204),
                 onCopy = {},

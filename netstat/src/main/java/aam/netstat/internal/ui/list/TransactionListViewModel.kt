@@ -2,6 +2,7 @@ package aam.netstat.internal.ui.list
 
 import aam.netstat.internal.data.SearchHistoryStore
 import aam.netstat.internal.data.TransactionRepository
+import aam.netstat.internal.export.curlFor
 import aam.netstat.internal.data.db.FeedStats
 import aam.netstat.internal.data.db.SearchMatch
 import aam.netstat.internal.notification.CaptureControl
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -28,17 +31,6 @@ import javax.inject.Inject
 
 /** One persisted filter preset — its name and the filters it restores (2n). */
 internal typealias SavedPreset = Pair<String, FilterState>
-
-/** The stream the list is scoped to, as design 3L's header and footer need it. */
-internal data class StreamScope(
-    val requestLine: String,
-    val statusCode: Int?,
-    val openedAt: Long,
-    val closedAt: Long?,
-    val eventCount: Int,
-) {
-    val isOpen: Boolean get() = closedAt == null
-}
 
 /** How long the search field has to settle before the list re-queries. */
 private const val SEARCH_DEBOUNCE_MS = 250L
@@ -104,22 +96,63 @@ internal class TransactionListViewModel @Inject constructor(
         .debounce { if (it.searchQuery.isNullOrBlank()) 0L else SEARCH_DEBOUNCE_MS }
         .distinctUntilChanged()
 
+    /** The filter the rows on screen were last scrolled to the top for; outlives the composition. */
+    private var positionedFor: FilterState? = null
+
+    /** Emits when the list starts showing something else, and not on a rotation or a return to it. */
+    val listChanged: Flow<FilterState> = settledFilter.filter { filter ->
+        // Hiding a chatty connection from a row halfway down thins the same list out; stay there.
+        val shown = filter.copy(mutedConnections = emptySet(), mutedMessages = emptySet(), mutedNames = emptySet())
+        val changed = positionedFor != null && positionedFor != shown
+        positionedFor = shown
+        changed
+    }
+
+    // The jump threshold is for the way back to the top: from deep in the list it loads the first
+    // page at once rather than every page in between.
     @OptIn(ExperimentalCoroutinesApi::class)
     val transactions = settledFilter.flatMapLatest { filter ->
         Pager(
-            config = PagingConfig(pageSize = 30, prefetchDistance = 10),
+            config = PagingConfig(pageSize = 30, prefetchDistance = 10, jumpThreshold = 90),
             pagingSourceFactory = { repository.getFilteredTransactionsPaged(filter) },
         ).flow
     }.cachedIn(viewModelScope)
 
-    val allTags = repository.getAllTags()
+    // These hold their last value too: collected cold, the chips and counts were gone for the first
+    // frames of every return to the list.
+    val allTags: StateFlow<List<String>> = repository.getAllTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Everything captured, regardless of filter — what the clear-all dialog is about to delete. */
-    val transactionCount = repository.observeTransactionCount()
+    val transactionCount: StateFlow<Int> = repository.observeTransactionCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Rises with every row stored, whatever the filter hides — what the header's traffic bars count. */
+    val newestEntryId = repository.observeNewestEntryId()
+
+    /** The newest row stored when the reader scrolled away from the top; null while they are there. */
+    private val leftTopAt = MutableStateFlow<Long?>(null)
+
+    /** Rows that arrived above the list since it was scrolled away from its top, as far as the filter shows them. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val arrivedAbove: StateFlow<Int> = leftTopAt
+        .flatMapLatest { id ->
+            if (id == null) flowOf(0) else settledFilter.flatMapLatest { repository.observeCountAfter(id, it) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Told each time the list is composed too, so leaving the top twice in a row counts once. */
+    fun followNewest(following: Boolean) {
+        if (following) {
+            leftTopAt.value = null
+        } else if (leftTopAt.value == null) {
+            viewModelScope.launch { leftTopAt.value = newestEntryId.first() }
+        }
+    }
 
     /**
      * Everything the header counts, re-measured whenever the filter changes so the numbers describe
-     * the list on screen and not the whole capture (1b / 3c / 3j).
+     * the list on screen and not the whole capture (1b / 3c).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val feedStats: StateFlow<FeedStats> = settledFilter
@@ -130,64 +163,45 @@ internal class TransactionListViewModel @Inject constructor(
      * Which protocol chips exist. Unfiltered on purpose — a chip that disappeared because another
      * filter excluded its traffic could never be used to bring that traffic back.
      */
-    val capturedKinds = repository.observeCapturedKinds()
+    val capturedKinds: StateFlow<List<String>> = repository.observeCapturedKinds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Connection protocols with a chip of their own (`WebSocket`, `MQTT`); unfiltered for the same reason. */
+    val capturedProtocols: StateFlow<List<String>> = repository.observeCapturedProtocols()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Watched only while the filters sheet is open. */
+    val capturedHosts: StateFlow<List<String>> = repository.observeCapturedHosts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
      * Bodies too large to be searchable. Shown when a search finds nothing, so the answer reads
      * "nothing matched what we looked at" rather than "nothing matched".
+     *
+     * Watched only while a search is running: the count scans `entries` for oversized messages,
+     * and Room re-runs it on every captured frame — paid all session long for a number that only
+     * the search's empty state reads.
      */
-    val omittedBodies = repository.observeOmittedBodies()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val omittedBodies: StateFlow<Int> = settledFilter
+        .map { !it.searchQuery.isNullOrBlank() }
+        .distinctUntilChanged()
+        .flatMapLatest { searching -> if (searching) repository.observeOmittedBodies() else flowOf(0) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** Options of 3c's "Operation ▾" menu. */
-    val operationNames = repository.getOperationNames()
-
-    /**
-     * Options of the scoped menus — 3k's graphql-ws message types and 3L's `event:` names. Both are
-     * per-connection, so they follow the scope rather than being loaded once.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val scopeMessageTypes: StateFlow<List<String>> = _filterState
-        .flatMapLatest { filter ->
-            val id = filter.scopeId
-            if (id == null || filter.scopeIsStream) flowOf(emptyList())
-            else repository.getSocketMessageTypes(id)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val scopeEventNames: StateFlow<List<String>> = _filterState
-        .flatMapLatest { filter ->
-            val id = filter.scopeId
-            if (id == null || !filter.scopeIsStream) flowOf(emptyList()) else repository.getStreamEventNames(id)
-        }
+    val operationNames: StateFlow<List<String>> = repository.getOperationNames()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * The stream the list is scoped to (3L): its header line and the "Stream opened" footer that
-     * closes the event list. Null whenever the scope is not a stream.
+     * Options of the scoped label menu — 3k's graphql-ws message types. They are per-connection, so they follow the scope rather than being loaded once.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val scopedStream: StateFlow<StreamScope?> = _filterState
-        .flatMapLatest { filter ->
-            val id = filter.scopeId
-            if (id == null || !filter.scopeIsStream) {
-                flowOf(null)
-            } else {
-                repository.getTransactionDetail(id).map { detail ->
-                    detail?.let {
-                        StreamScope(
-                            requestLine = listOfNotNull(it.request?.method, it.request?.path)
-                                .joinToString(" "),
-                            statusCode = it.response?.statusCode,
-                            openedAt = it.transaction.timestamp,
-                            closedAt = it.transaction.closedAt,
-                            eventCount = it.transaction.eventCount ?: 0,
-                        )
-                    }
-                }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val scopeLabels: StateFlow<List<String>> = _filterState
+        .map { it.scopeId }
+        .distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repository.getMessageLabels(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Live count of rows matching the active filter/search — the "N results" affordances. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -246,7 +260,9 @@ internal class TransactionListViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             // Anything captured, deleted or cleared can change either of these answers.
-            transactionCount.collect {
+            // Not `transactionCount`: a state flow drops an unchanged count, and a write that
+            // completes a row changes the answers without changing how many rows there are.
+            repository.observeTransactionCount().collect {
                 countCache.clear()
                 matchCache.clear()
             }
@@ -264,6 +280,11 @@ internal class TransactionListViewModel @Inject constructor(
     suspend fun countFor(filter: FilterState): Int =
         countCache[filter] ?: countCache.remember(filter, repository.countMatching(filter))
 
+    /** The cURL command of one row's request, off the main thread and handed back on it. */
+    fun curl(transactionId: Long, onReady: (String?) -> Unit) {
+        viewModelScope.launch { onReady(repository.curlFor(transactionId)) }
+    }
+
     /** Why a search result matched, when the card does not already show it (1h). */
     suspend fun matchFor(transactionId: Long): SearchMatch? {
         val query = _filterState.value.searchQuery ?: return null
@@ -274,6 +295,57 @@ internal class TransactionListViewModel @Inject constructor(
 
     fun updateFilter(newFilter: FilterState) {
         _filterState.value = newFilter
+    }
+
+    /**
+     * Every filter off, the search kept. Reads the filter as it is now — a caller holding the one it
+     * rendered with would hand back a query the search field has since dropped.
+     */
+    fun clearFilters() {
+        _filterState.value = FilterState(searchQuery = _filterState.value.searchQuery)
+    }
+
+    // --- Mutes ---
+    //
+    // Undo removes the one key it added, from the filter as it is by then, rather than restoring a
+    // snapshot: between the tap and the Undo the user may have closed the search or changed a chip,
+    // and a snapshot would quietly take those back too. A mute made before a scope lives in the
+    // filter the scope will restore, so that copy is edited as well.
+
+    fun muteConnection(key: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedConnections = it.mutedConnections + key) }
+    }
+
+    fun unmuteConnection(key: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedConnections = it.mutedConnections - key) }
+        beforeScope = beforeScope?.let { it.copy(mutedConnections = it.mutedConnections - key) }
+    }
+
+    fun muteMessage(label: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedMessages = it.mutedMessages + label) }
+    }
+
+    fun unmuteMessage(label: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedMessages = it.mutedMessages - label) }
+        beforeScope = beforeScope?.let { it.copy(mutedMessages = it.mutedMessages - label) }
+    }
+
+    fun muteName(name: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedNames = it.mutedNames + name) }
+    }
+
+    fun unmuteName(name: String) {
+        _filterState.value = _filterState.value.let { it.copy(mutedNames = it.mutedNames - name) }
+        beforeScope = beforeScope?.let { it.copy(mutedNames = it.mutedNames - name) }
+    }
+
+    /** Brings every muted message back — the search's empty state offers it, since mutes outlive a search. */
+    fun clearMutes() {
+        _filterState.value = _filterState.value.copy(
+            mutedConnections = emptySet(),
+            mutedMessages = emptySet(),
+            mutedNames = emptySet(),
+        )
     }
 
     fun setSearchQuery(query: String?) {
@@ -334,16 +406,33 @@ internal class TransactionListViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
-     * Scopes the list to one connection's entries — a WebSocket's frames (3i/3k) or a stream's
-     * events (3L). The caller knows which it is; the flag decides both the chip prefix and which
-     * table the rows come from.
+     * Scopes the list to one connection's entries — a WebSocket's frames (3i/3k), an
+     * MQTT session's messages.
      */
-    fun scopeToConnection(transactionId: Long, name: String, isStream: Boolean = false) {
+    fun scopeToConnection(target: ScopeTarget) {
+        if (_filterState.value.scopeId == null) beforeScope = _filterState.value
         _filterState.value = FilterState(
-            scopeId = transactionId,
-            scopeName = name,
-            scopeIsStream = isStream,
+            scopeId = target.id,
+            scopeName = target.name,
+            scopeProtocol = target.protocol,
+            // The search card stays open across a scope, so its query has to stay with it: a scope
+            // reached from a search result is a search inside that connection.
+            searchQuery = _filterState.value.searchQuery,
         )
+    }
+
+    /** The filter a scope replaced, which Back returns to. Null once the scope has been left. */
+    private var beforeScope: FilterState? = null
+
+    /**
+     * Back out of a connection scope. The list is the root destination, so without this the system
+     * Back would close the inspector from inside what reads as a sub-screen.
+     */
+    fun leaveScope() {
+        // The query is the search field's, not the one saved with the filter: the search may have
+        // been closed inside the scope, and restoring it would filter by text no longer on screen.
+        _filterState.value = (beforeScope ?: FilterState()).copy(searchQuery = _searchText.value.ifBlank { null })
+        beforeScope = null
     }
 
     /** Records a submitted query into the recents strip. */
@@ -367,6 +456,7 @@ internal class TransactionListViewModel @Inject constructor(
     fun clearAll() {
         viewModelScope.launch {
             repository.clearAll()
+            notificationManager.onCleared()
         }
     }
 }

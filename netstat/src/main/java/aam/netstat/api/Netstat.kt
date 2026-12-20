@@ -3,7 +3,7 @@ package aam.netstat.api
 import aam.netstat.api.Netstat.show
 import android.content.Context
 
-object Netstat {
+public object Netstat {
 
     internal var config = NetstatConfig()
         private set
@@ -21,7 +21,7 @@ object Netstat {
     @Volatile
     internal var isPaused = false
 
-    fun init(context: Context, configure: NetstatConfig.() -> Unit = {}) {
+    public fun init(context: Context, configure: NetstatConfig.() -> Unit = {}) {
         appContext = context.applicationContext
         config = NetstatConfig().apply(configure)
         aam.netstat.internal.NetstatDelegateImpl.install()
@@ -29,7 +29,7 @@ object Netstat {
         NetstatInitializer.onInit()
     }
 
-    fun logTransaction(request: NetstatRequest, response: NetstatResponse) {
+    public fun logTransaction(request: NetstatRequest, response: NetstatResponse) {
         check(isInitialized) { "Call Netstat.init() first" }
         if (isPaused) return
         val tags = getCurrentTags()
@@ -45,7 +45,7 @@ object Netstat {
      * confirmation snackbar, and a string that cannot be read leaves the list alone and says so.
      */
     @JvmOverloads
-    fun show(context: Context, preset: String? = null) {
+    public fun show(context: Context, preset: String? = null) {
         check(isInitialized) { "Call Netstat.init() first" }
         val intent = NetstatInitializer.getLaunchIntent(context)
         preset?.takeIf { it.isNotBlank() }?.let { intent.putExtra(EXTRA_PRESET, it) }
@@ -57,17 +57,17 @@ object Netstat {
      * intent itself — a dev-menu entry, its own deep link — can carry one too. The inspector's
      * activity is not exported, so this is an in-process handoff; there is no way in from `adb`.
      */
-    const val EXTRA_PRESET = "aam.netstat.extra.PRESET"
+    public const val EXTRA_PRESET: String = "aam.netstat.extra.PRESET"
 
-    fun tag(vararg tags: String) {
+    public fun tag(vararg tags: String) {
         currentTags.get()?.addAll(tags) ?: currentTags.set(tags.toMutableList())
     }
 
-    fun clearTags() {
+    public fun clearTags() {
         currentTags.remove()
     }
 
-    fun withTags(vararg tags: String, block: () -> Unit) {
+    public fun withTags(vararg tags: String, block: () -> Unit) {
         val prev = currentTags.get()?.toMutableList()
         tag(*tags)
         try {
@@ -77,12 +77,49 @@ object Netstat {
         }
     }
 
-    fun clearAll() {
+    /**
+     * Starts reporting a long-lived connection — see [NetstatConnection] for what to call on it.
+     *
+     * [url] is where it goes, with a scheme: `mqtt://broker.example.com:1883`. Host and path are what
+     * the list shows and what "hide this connection's messages" remembers; a URL without
+     * `scheme://host` is kept whole as the host. [protocol] names the protocol — `"mqtt"`,
+     * `"stomp"` — and becomes the connection's badge; `"websocket"` gets the WebSocket screens, which
+ * judge a socket by its upgrade, so report its open as `opened(101, headers)`.
+     * [requestHeaders] are redacted by `NetstatConfig.redactHeaders`.
+     * The connection carries the tags current on this thread ([tag], [withTags]).
+     *
+     * Never throws. Before [init], or while capture is paused, it returns a connection that records
+     * nothing ([NetstatConnection.isRecording] is false).
+     */
+    @JvmOverloads
+    public fun openConnection(
+        url: String,
+        protocol: String,
+        requestHeaders: Map<String, List<String>> = emptyMap(),
+    ): NetstatConnection {
+        if (!isInitialized) {
+            android.util.Log.w(LOG_TAG, "openConnection($url) before Netstat.init(): not recorded")
+            return NetstatConnection(null)
+        }
+        if (isPaused) return NetstatConnection(null)
+        val id = protocol.trim().lowercase().ifEmpty { "unknown" }
+        val sink = try {
+            NetstatInitializer.openConnection(url, id, requestHeaders, getCurrentTags())
+        } catch (e: Exception) {
+            android.util.Log.w(LOG_TAG, "openConnection($url) failed; not recorded", e)
+            null
+        }
+        return NetstatConnection(sink)
+    }
+
+    private const val LOG_TAG = "Netstat"
+
+    public fun clearAll() {
         check(isInitialized) { "Call Netstat.init() first" }
         NetstatInitializer.clearAll()
     }
 
-    fun addBodyRenderer(renderer: BodyRenderer) {
+    public fun addBodyRenderer(renderer: BodyRenderer) {
         customRenderers.add(renderer)
     }
 

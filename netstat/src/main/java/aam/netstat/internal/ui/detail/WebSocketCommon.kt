@@ -1,17 +1,20 @@
 package aam.netstat.internal.ui.detail
 
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.data.db.RATE_TICK_MS
+import aam.netstat.internal.data.db.RateTick
+import aam.netstat.internal.ui.common.CardRowPadding
+import aam.netstat.internal.ui.common.NetstatCardScope
+import aam.netstat.internal.ui.common.NetstatSectionCard
+import aam.netstat.internal.ui.common.formatConnDuration
+import aam.netstat.internal.ui.common.formatDuration
 import aam.netstat.internal.ui.common.formatSpanLabel
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import aam.netstat.internal.ui.theme.SectionLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -28,8 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 
 /**
  * Shared pieces of the WebSocket screens (1m connection, 2r analytics, 2s connecting,
@@ -65,6 +69,14 @@ internal fun wsConnState(status: String?, hasCloseFrame: Boolean): WsConnState =
         else -> if (hasCloseFrame) WsConnState.Closed else WsConnState.Connected
     }
 
+/**
+ * Whether a close code reports a problem. 1000/1001 are how sockets are meant to end, 1005 is a
+ * close that simply carried no code, and 3000–4999 belong to the application: none of those is a
+ * fault, and painting them red made every ordinary disconnect read as a failure.
+ */
+internal fun wsCloseIsAbnormal(code: Int?): Boolean =
+    code != null && code !in setOf(1000, 1001, 1005) && code !in 3000..4999
+
 /** RFC 6455 close-code meaning — spec-defined, like an HTTP reason phrase. Empty when unknown. */
 internal fun wsCloseCodeMeaning(code: Int): String = when (code) {
     1000 -> "normal closure"
@@ -84,6 +96,28 @@ internal fun wsCloseCodeMeaning(code: Int): String = when (code) {
     1015 -> "TLS handshake failure"
     else -> ""
 }
+
+/**
+ * What to print after a close code: the peer's reason, else the code's meaning. A blank reason is
+ * the usual case, not an absent one — OkHttp hands an empty string to a close that gave none — so
+ * a plain `?.let` on it printed "1000 · " with nothing after the dot.
+ */
+internal fun wsCloseMeaning(code: Int, reason: String?): String =
+    reason?.takeIf { it.isNotBlank() } ?: wsCloseCodeMeaning(code)
+
+/** "1000 · normal closure", or the bare code when there is nothing to say about it. */
+internal fun wsCloseLabel(code: Int, reason: String?): String =
+    listOf(code.toString(), wsCloseMeaning(code, reason))
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+
+/**
+ * The age of a connection as the screens print it: "3m 12s" while it is open and ticking, and
+ * once it has ended the same [formatDuration] the feed and every HTTP duration use ("2.1 s") —
+ * otherwise one socket read "2s" here and "2.1 s" on its close row.
+ */
+internal fun formatConnAge(ms: Long, live: Boolean): String =
+    if (live) formatConnDuration(ms) else formatDuration(ms)
 
 /**
  * Age of the connection in ms. Ticks once a second while the socket is still open
@@ -114,12 +148,13 @@ internal data class WsRateSeries(
 )
 
 /**
- * Buckets [timestamps] into [buckets] equal slices of the window ending at [endAt] (at most
- * [WS_RATE_WINDOW_MS] long, never starting before [openedAt]) and normalises them against the
- * busiest bucket. [peakPerSecond] is measured on real 1-second buckets, not on the display ones.
+ * Buckets [ticks] (per-[RATE_TICK_MS] counts, from the database) into [buckets] equal slices of the
+ * window ending at [endAt] (at most [WS_RATE_WINDOW_MS] long, never starting before [openedAt]) and
+ * normalises them against the busiest bucket. [WsRateSeries.peakPerSecond] is measured on real
+ * 1-second buckets, not on the display ones.
  */
 internal fun wsFrameRateSeries(
-    timestamps: List<Long>,
+    ticks: List<RateTick>,
     openedAt: Long,
     endAt: Long,
     buckets: Int = 30,
@@ -127,33 +162,42 @@ internal fun wsFrameRateSeries(
     val start = maxOf(openedAt, endAt - WS_RATE_WINDOW_MS).coerceAtMost(endAt)
     val span = (endAt - start).coerceAtLeast(1L)
     val counts = IntArray(buckets)
-    val inWindow = timestamps.filter { it in start..endAt }
-    inWindow.forEach { ts ->
-        val idx = (((ts - start) * buckets) / span).toInt().coerceIn(0, buckets - 1)
-        counts[idx]++
+    val perSecond = HashMap<Long, Int>()
+    for (tick in ticks) {
+        // A tick is the slice [at, at + RATE_TICK_MS): it counts when it overlaps the window, at the
+        // window's edge if it straddles it.
+        val at = tick.tick * RATE_TICK_MS
+        if (at + RATE_TICK_MS <= start || at > endAt) continue
+        val idx = (((maxOf(at, start) - start) * buckets) / span).toInt().coerceIn(0, buckets - 1)
+        counts[idx] += tick.count
+        perSecond.merge(at / 1000L, tick.count, Int::plus)
     }
     val max = counts.maxOrNull() ?: 0
     val bars = counts.map { if (max == 0) 0f else it.toFloat() / max }
-    val peak = inWindow.groupingBy { it / 1000L }.eachCount().values.maxOrNull() ?: 0
+    val peak = perSecond.values.maxOrNull() ?: 0
     return WsRateSeries(bars, peak, "${formatSpanLabel(span)} ago")
 }
 
-/** Dot color of a [WsLifecycleRow]: reached, still pending, or failed. */
-internal enum class LifecycleDot(val color: Color) {
-    Done(NetstatColors.SecureGreen),
-    Pending(NetstatColors.Outline),
-    Failed(NetstatColors.Error),
+/** Dot of a [WsLifecycleRow]: reached, still pending, or failed. */
+internal enum class LifecycleDot { Done, Pending, Failed }
+
+@Composable
+@ReadOnlyComposable
+private fun LifecycleDot.color(): Color = when (this) {
+    LifecycleDot.Done -> NetstatColors.SecureGreen
+    LifecycleDot.Pending -> NetstatColors.Outline
+    LifecycleDot.Failed -> NetstatColors.Error
 }
 
-/** The "Lifecycle" card of 2s/2t: uppercase label over dot rows spaced 13dp apart. */
+/**
+ * The "Lifecycle" card of 2s/2t: the steps a socket got through, as a list.
+ *
+ * A section card (4a) rather than a field group: how many steps there are is a runtime fact —
+ * a socket still connecting has two, one that failed after the upgrade has four.
+ */
 @Composable
-internal fun WsLifecycleCard(modifier: Modifier = Modifier, rows: @Composable ColumnScope.() -> Unit) {
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            SectionLabel("Lifecycle")
-            rows()
-        }
-    }
+internal fun WsLifecycleCard(modifier: Modifier = Modifier, rows: NetstatCardScope.() -> Unit) {
+    NetstatSectionCard(title = "Lifecycle", modifier = modifier, content = rows)
 }
 
 /** One lifecycle step: 9dp dot, Roboto 13 label, trailing mono 11.5 time (or "—"). */
@@ -165,10 +209,11 @@ internal fun WsLifecycleRow(
     muted: Boolean = false,
 ) {
     Row(
+        modifier = Modifier.fillMaxWidth().padding(CardRowPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dot.color))
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot.color()))
         Text(
             label,
             style = NetstatType.Body.copy(
@@ -188,13 +233,13 @@ private fun WsLifecyclePreview() {
     NetstatTheme {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             WsLifecycleCard {
-                WsLifecycleRow(LifecycleDot.Done, "Upgrade request sent", "09:41:02")
-                WsLifecycleRow(LifecycleDot.Pending, "Waiting for 101 Switching Protocols", "—", muted = true)
+                row { WsLifecycleRow(LifecycleDot.Done, "Upgrade request sent", "09:41:02") }
+                row { WsLifecycleRow(LifecycleDot.Pending, "Waiting for 101 Switching Protocols", "—", muted = true) }
             }
             WsLifecycleCard {
-                WsLifecycleRow(LifecycleDot.Done, "Upgrade request sent", "09:41:02")
-                WsLifecycleRow(LifecycleDot.Failed, "101 Switching Protocols", "never received")
-                WsLifecycleRow(LifecycleDot.Failed, "Closed", "09:41:12")
+                row { WsLifecycleRow(LifecycleDot.Done, "Upgrade request sent", "09:41:02") }
+                row { WsLifecycleRow(LifecycleDot.Failed, "101 Switching Protocols", "never received") }
+                row { WsLifecycleRow(LifecycleDot.Failed, "Closed", "09:41:12") }
             }
         }
     }

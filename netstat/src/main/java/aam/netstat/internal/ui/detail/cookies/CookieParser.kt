@@ -18,7 +18,7 @@ internal data class ParsedCookie(
 /**
  * Splits the captured `Cookie` / `Set-Cookie` headers into individual cookies.
  *
- * Redaction happens per header, not per cookie: a configured `redactHeaders("Cookie")` stores the
+ * Redaction happens per header, not per cookie: a configured `redactHeaders = setOf("Cookie")` stores the
  * whole header value as [REDACTION_SENTINEL]. Rather than silently yielding nothing, the parser
  * emits one entry carrying the sentinel so the viewer can show the masked row of design 1u.
  */

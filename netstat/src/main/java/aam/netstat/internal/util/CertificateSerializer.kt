@@ -11,12 +11,12 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-object CertificateSerializer {
+public object CertificateSerializer {
 
     private val isoFormat: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC)
 
-    fun serialize(certificates: List<Certificate>): String {
+    public fun serialize(certificates: List<Certificate>): String {
         val certs = certificates.filterIsInstance<X509Certificate>().map { toInfo(it) }
         return serializeCertificateChain(certs)
     }

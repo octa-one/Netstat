@@ -4,27 +4,16 @@ import aam.netstat.api.NetstatConfig
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.NetstatRuntime
-import aam.netstat.internal.data.PhaseTimingResult
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
-import aam.netstat.internal.data.db.PinningCapture
 import aam.netstat.internal.notification.NetstatNotificationManager
-import aam.netstat.internal.protocol.isEventStream
 import aam.netstat.internal.util.CertificateSerializer
-import android.os.SystemClock
+import aam.netstat.internal.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import okhttp3.CertificatePinner
-import okhttp3.Headers
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.ResponseBody.Companion.asResponseBody
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
-import okio.ForwardingSource
-import okio.GzipSource
-import okio.buffer
 
 internal class NetstatInterceptor(
     private val repository: TransactionRepository,
@@ -40,24 +29,39 @@ internal class NetstatInterceptor(
     private val certificatePinner: CertificatePinner? = null,
 ) : Interceptor {
 
-    override fun intercept(chain: Interceptor.Chain): Response {
-        if (NetstatRuntime.isPaused) return chain.proceed(chain.request())
+    private val requestCapture = RequestCapture(config, bodyStorage)
 
+    override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        // Paused after the application layer opened this call's row: finish it, or it stays running.
+        if (NetstatRuntime.isPaused && request.tag(NetstatTransactionId::class.java) == null) {
+            return chain.proceed(request)
+        }
 
         if (shouldSkip(request)) return chain.proceed(request)
 
-        // If the application interceptor already captured (and persisted) the request body, reuse
-        // it — otherwise this would re-read the OkHttp body and write a second orphaned file.
+        // The application interceptor captured the request first and persisted its body, so the body
+        // is reused rather than read and written twice. Its headers are not: OkHttp adds Host,
+        // Content-Type, Content-Length, Accept-Encoding and User-Agent between the two layers, and
+        // what this layer sees is what actually went on the wire.
         val netstatRequest = request.tag(NetstatCapturedRequest::class.java)?.request
-            ?: captureRequest(request)
+            ?.withHeaders(requestCapture.redactHeaders(request.headers))
+            ?: requestCapture.capture(request)
         val callerTags = request.tag(NetstatTags::class.java)?.tags ?: NetstatRuntime.currentTags()
         val tags = callerTags + evaluateTagRules(netstatRequest, null)
-        val transactionId = request.tag(NetstatTransactionId::class.java)?.id
+        val transactionTag = request.tag(NetstatTransactionId::class.java)
+        val transactionId = transactionTag?.id
+        // Taken at the application layer when it saw the call first, so the duration covers DNS,
+        // connect and TLS too — the time the app actually waited, not just this hop's exchange.
+        val startNanos = transactionTag?.startedAtNanos ?: System.nanoTime()
+        // Held rather than looked up at the end: the listener leaves the registry at callEnd, which
+        // OkHttp fires inside the very read() that reaches the end of the body.
+        val listener = CallTimingRegistry.get(chain.call())
 
-        val startMs = SystemClock.elapsedRealtime()
+        // The listener is shared by every hop of the call, so its body-end time can still be the
+        // previous hop's (a redirect's 3xx, closed unread) when this hop ends without reaching EOF.
+        val hopStartNanos = System.nanoTime()
         val response = chain.proceed(request)
-        val durationMs = SystemClock.elapsedRealtime() - startMs
 
         // Extract TLS + protocol info — available because this runs as a network interceptor.
         // Note: connection().protocol() is the HTTP/ALPN protocol (h2, http/1.1), while
@@ -69,222 +73,89 @@ internal class NetstatInterceptor(
         val certificateChain = runCatching {
             handshake?.peerCertificates?.let { CertificateSerializer.serialize(it) }
         }.getOrNull()
-        val pinning = PinningCapturer.capture(
-            certificatePinner,
-            request.url.host,
-            handshake?.peerCertificates,
-        )
+        val pinning = runCatching {
+            PinningCapturer.capture(certificatePinner, request.url.host, handshake?.peerCertificates)
+        }.getOrNull()
 
         val contentType = response.header("Content-Type")
 
-        // A server-sent-events response has no end until the server or the app says so. Reading it
-        // to completion here — which is what every other body does — would block this call for the
-        // life of the stream and hand the app a response it can only replay. It is teed instead,
-        // or, when the bytes are compressed and cannot be, left alone entirely.
-        if (isEventStream(contentType)) {
-            return captureEventStream(
-                chain, response, netstatRequest, tags, transactionId, durationMs, contentType,
-                tlsVersion, cipherSuite, httpProtocol, certificateChain, pinning,
-                CallTimingRegistry.peek(chain.call()),
-                capturable = !isContentEncoded(response),
-            )
+        val code = response.code
+        val responseHeaders = requestCapture.redactHeaders(response.headers)
+        val wireEncoding = response.header("Content-Encoding")
+
+        // Everything else is recorded when the app is done with the body: the bytes are copied as
+        // it reads them, and the row completes at the end of the stream, on close, or on a failed
+        // read — with the duration and transfer time of the whole exchange, not just its headers.
+        return ResponseBodyTee(bodyStorage, config.maxBodySize).tee(response) { body, error ->
+            // Runs inside the app's read() or close(): note the time, defer everything else.
+            val endNanos = listener?.responseBodyEndNanos?.takeIf { it != 0L && it >= hopStartNanos }
+                ?: System.nanoTime()
+            val durationMs = elapsedMs(startNanos, endNanos)
+            val timings = listener?.snapshot()
+            scope.launchCaptureWrite {
+                // Don't crash the app for logging failures.
+                runSuspendCatching {
+                    val stored = decodeStoredBody(body, wireEncoding)
+                    val netstatResponse = NetstatResponse(
+                        code = code,
+                        headers = responseHeaders,
+                        bodyRef = stored.ref,
+                        bodySize = stored.size,
+                        bodyPreview = stored.preview,
+                        contentType = contentType,
+                        durationMs = durationMs,
+                        bodyTruncated = stored.truncated,
+                        bodyFullSize = stored.fullSize,
+                    )
+                    val allTags = (tags + evaluateTagRules(netstatRequest, netstatResponse)).distinct()
+                    val errorType = error?.javaClass?.simpleName
+                    if (transactionId != null) {
+                        repository.completeHttpTransaction(
+                            transactionId, netstatRequest, netstatResponse, allTags, tlsVersion,
+                            cipherSuite, httpProtocol, errorType = errorType,
+                            errorMessage = error?.message, certificateChain = certificateChain,
+                            timings = timings, pinning = pinning, bodyClosedAt = stored.closedAt(error),
+                        )
+                    } else {
+                        repository.saveHttpTransaction(
+                            netstatRequest, netstatResponse, allTags, tlsVersion, cipherSuite,
+                            httpProtocol, errorType = errorType, errorMessage = error?.message,
+                            certificateChain = certificateChain, timings = timings, pinning = pinning,
+                            bodyClosedAt = stored.closedAt(error),
+                        )
+                    }
+                    notificationManager.onCaptured(netstatRequest, netstatResponse, failed = error != null)
+                }
+            }
         }
-
-        val responseBodyBytes = readResponseBody(response)
-
-        // Read per-phase timing captured by the event listener (present only when the client was
-        // configured via configureOkHttp). Peeked after the body read so transfer timing is final.
-        val timings = CallTimingRegistry.peek(chain.call())
-
-        val netstatResponse = NetstatResponse(
-            code = response.code,
-            headers = redactHeaders(response.headers),
-            bodyRef = responseBodyBytes?.let { bodyStorage.write(it) },
-            bodySize = responseBodyBytes?.size?.toLong() ?: 0L,
-            bodyPreview = BodyStorage.extractPreview(responseBodyBytes),
-            contentType = contentType,
-            durationMs = durationMs,
-        )
-
-        val allTags = tags + evaluateTagRules(netstatRequest, netstatResponse) - tags.toSet()
-        if (transactionId != null) {
-            completeTransactionAsync(transactionId, netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, httpProtocol, certificateChain, timings, pinning)
-        } else {
-            saveTransactionAsync(netstatRequest, netstatResponse, allTags.distinct(), tlsVersion, cipherSuite, httpProtocol, certificateChain, timings, pinning)
-        }
-
-        // Rebuild response so the app can still read the body
-        val newBody = (responseBodyBytes ?: ByteArray(0)).toResponseBody(response.body.contentType())
-        return response.newBuilder().body(newBody).build()
     }
 
     /**
-     * Captures a `text/event-stream` response while the app consumes it.
-     *
-     * The row lands immediately with the status and headers already known, pointing at a body file
-     * that grows for as long as the stream runs; every byte the app reads is copied into it and fed
-     * to the SSE parser, so the events of design 3L and the joined text of 3m come from the same
-     * pass. The app's response is the original source with that copy attached — nothing is buffered
-     * on its behalf and nothing is replayed.
+     * The stored body in the form the UI reads. A network interceptor sees the bytes before
+     * OkHttp's transparent decompression, so a gzip body is kept as it came off the wire and
+     * inflated here, file to file, once the exchange is over — never in memory, and capped again
+     * on the way out, since a small gzip can inflate to anything. Other encodings are kept raw.
      */
-    private fun captureEventStream(
-        chain: Interceptor.Chain,
-        response: Response,
-        request: NetstatRequest,
-        tags: List<String>,
-        transactionId: Long?,
-        durationMs: Long,
-        contentType: String?,
-        tlsVersion: String?,
-        cipherSuite: String?,
-        httpProtocol: String?,
-        certificateChain: String?,
-        pinning: PinningCapture?,
-        timings: PhaseTimingResult?,
-        capturable: Boolean,
-    ): Response {
-        val recorder = if (capturable) repository.newStreamRecorder(scope, config.maxBodySize) else null
-        val netstatResponse = NetstatResponse(
-            code = response.code,
-            headers = redactHeaders(response.headers),
-            bodyRef = recorder?.bodyRef,
-            // Both grow as the stream runs; the recorder rewrites them on every flush.
-            bodySize = 0L,
-            bodyPreview = null,
-            contentType = contentType,
-            durationMs = durationMs,
+    private fun decodeStoredBody(body: CapturedBody, wireEncoding: String?): CapturedBody {
+        val ref = body.ref ?: return body
+        if (!wireEncoding.equals("gzip", ignoreCase = true)) return body
+        val inflated = bodyStorage.inflateGzip(ref, config.maxBodySize) ?: return body
+        bodyStorage.delete(ref)
+        // Where the app stopped is reported in the bytes on screen, not the compressed ones.
+        // A body the app left early ends short as well, but that is the app's doing, not the cap's.
+        val truncated = body.truncated || (body.complete && inflated.truncated)
+        return CapturedBody(
+            inflated.ref, inflated.size, inflated.preview, body.complete, inflated.size, truncated,
+            // Less than was kept means the trailer is not the whole story: several gzip members, or
+            // more than 4 GB.
+            fullSize = body.inflatedSize()?.takeIf { truncated && it > inflated.size },
         )
-        val allTags = (tags + evaluateTagRules(request, netstatResponse)).distinct()
-
-        scope.launch {
-            // Don't crash the app for logging failures — the stream still reaches it.
-            runCatching {
-                val id = if (transactionId != null) {
-                    repository.completeHttpTransaction(
-                        transactionId, request, netstatResponse, allTags, tlsVersion, cipherSuite,
-                        httpProtocol, certificateChain = certificateChain, timings = timings,
-                        pinning = pinning,
-                    )
-                    transactionId
-                } else {
-                    repository.saveHttpTransaction(
-                        request, netstatResponse, allTags, tlsVersion, cipherSuite, httpProtocol,
-                        certificateChain = certificateChain, timings = timings, pinning = pinning,
-                    )
-                }
-                recorder?.bind(id)
-                notify(repository.getTransactionCount(), repository.getErrorCount())
-            }
-        }
-
-        // A compressed event stream cannot be teed: gzip needs a source that blocks for more input,
-        // and the buffer behind a live stream simply looks exhausted. Rather than block the call
-        // until the server hangs up, the row is recorded without a body and the response is handed
-        // over untouched — the transaction is visible, and the body screen says nothing was kept.
-        if (recorder == null) return response
-
-        val body = response.body
-        val teed = object : ForwardingSource(body.source()) {
-            /** Holds the slice just read long enough to copy it out; never the whole stream. */
-            private val slice = Buffer()
-
-            override fun read(sink: Buffer, byteCount: Long): Long {
-                val read = try {
-                    super.read(sink, byteCount)
-                } catch (e: Throwable) {
-                    recorder.onEnd()
-                    throw e
-                }
-                if (read == -1L) {
-                    recorder.onEnd()
-                    return -1L
-                }
-                // Copy, not consume: the bytes must still reach the app that asked for them.
-                sink.copyTo(slice, sink.size - read, read)
-                val bytes = slice.readByteArray()
-                recorder.onBytes(bytes, 0, bytes.size)
-                return read
-            }
-
-            override fun close() {
-                // The app closing early is a normal end of stream, not a failure.
-                recorder.onEnd()
-                super.close()
-            }
-        }
-
-        return response.newBuilder()
-            .body(teed.buffer().asResponseBody(body.contentType(), body.contentLength()))
-            .build()
-    }
-
-    /**
-     * True when the body on the wire is compressed. A network interceptor sees it before OkHttp's
-     * transparent decompression, and gzip cannot be inflated incrementally from a buffer that is
-     * still growing — such a stream is passed through uncaptured rather than blocked on.
-     */
-    private fun isContentEncoded(response: Response): Boolean {
-        val encoding = response.header("Content-Encoding") ?: return false
-        return !encoding.equals("identity", ignoreCase = true)
-    }
-
-    private fun captureRequest(request: Request): NetstatRequest {
-        val body = request.body
-        val writeResult = body?.let {
-            bodyStorage.writeStream(maxBytes = config.maxBodySize) { sink ->
-                it.writeTo(sink)
-            }
-        }
-        return NetstatRequest(
-            method = request.method,
-            url = request.url.toString(),
-            headers = redactHeaders(request.headers),
-            bodyRef = writeResult?.ref,
-            bodySize = writeResult?.size ?: 0L,
-            bodyPreview = writeResult?.preview,
-            contentType = body?.contentType()?.toString(),
-        )
-    }
-
-    private fun readResponseBody(response: Response): ByteArray? {
-        val body = response.body
-        val source = try {
-            body.source()
-        } catch (_: IllegalStateException) {
-            return null
-        }
-        try {
-            source.request(Long.MAX_VALUE)
-        } catch (_: IllegalStateException) {
-            return null
-        }
-        var buffer = source.buffer.clone()
-
-        val encoding = response.header("Content-Encoding")
-        if (encoding.equals("gzip", ignoreCase = true)) {
-            GzipSource(buffer).use { gzipped ->
-                val decompressed = Buffer()
-                decompressed.writeAll(gzipped)
-                buffer = decompressed
-            }
-        }
-
-        return buffer.readByteArray()
-    }
-
-    private fun redactHeaders(headers: Headers): Map<String, List<String>> {
-        val result = mutableMapOf<String, List<String>>()
-        for (name in headers.names()) {
-            if (config.redactHeaders.any { it.equals(name, ignoreCase = true) }) {
-                result[name] = listOf("**")
-            } else {
-                result[name] = headers.values(name)
-            }
-        }
-        return result
     }
 
     internal fun shouldSkip(request: Request): Boolean {
+        // A WebSocket upgrade is recorded by NetstatWebSocketListener, as the connection it becomes.
+        // Captured here as well it left a second, plain-HTTP row behind that never completed.
+        if (request.header("Upgrade").equals("websocket", ignoreCase = true)) return true
         val url = request.url
         val path = url.encodedPath
         val host = url.host
@@ -294,64 +165,33 @@ internal class NetstatInterceptor(
 
     internal fun evaluateTagRules(request: NetstatRequest, response: NetstatResponse?): List<String> {
         return config.tagRules.filter { rule ->
-            val pathMatch = rule.pathPattern?.containsMatchIn(request.url) ?: true
-            val methodMatch = rule.method?.equals(request.method, ignoreCase = true) ?: true
-            val statusMatch = rule.statusCodeRange?.let { range ->
-                response?.code?.let { it in range } ?: false
-            } ?: true
-            val predicateMatch = rule.predicate?.invoke(request, response) ?: true
-            pathMatch && methodMatch && statusMatch && predicateMatch
+            // A predicate is host code, and this runs inside the app's call: a rule that throws
+            // does not match.
+            runCatching {
+                val pathMatch = rule.pathPattern?.containsMatchIn(request.url) ?: true
+                val methodMatch = rule.method?.equals(request.method, ignoreCase = true) ?: true
+                val statusMatch = rule.statusCodeRange?.let { range ->
+                    response?.code?.let { it in range } ?: false
+                } ?: true
+                val predicateMatch = rule.predicate?.invoke(request, response) ?: true
+                pathMatch && methodMatch && statusMatch && predicateMatch
+            }.getOrDefault(false)
         }.map { it.tag }
     }
 
-    private fun completeTransactionAsync(
-        transactionId: Long,
-        request: NetstatRequest,
-        response: NetstatResponse,
-        tags: List<String>,
-        tlsVersion: String?,
-        cipherSuite: String?,
-        httpProtocol: String?,
-        certificateChain: String?,
-        timings: PhaseTimingResult?,
-        pinning: PinningCapture?,
-    ) {
-        scope.launch {
-            // Don't crash the app for logging failures.
-            runCatching {
-                repository.completeHttpTransaction(
-                    transactionId, request, response, tags, tlsVersion, cipherSuite, httpProtocol,
-                    certificateChain = certificateChain, timings = timings, pinning = pinning,
-                )
-                notify(repository.getTransactionCount(), repository.getErrorCount())
-            }
-        }
-    }
+    private fun elapsedMs(startNanos: Long, endNanos: Long): Long =
+        ((endNanos - startNanos) / 1_000_000L).coerceAtLeast(0L)
 
-    private fun saveTransactionAsync(
-        request: NetstatRequest,
-        response: NetstatResponse,
-        tags: List<String>,
-        tlsVersion: String?,
-        cipherSuite: String?,
-        httpProtocol: String?,
-        certificateChain: String?,
-        timings: PhaseTimingResult?,
-        pinning: PinningCapture?,
-    ) {
-        scope.launch {
-            // Don't crash the app for logging failures.
-            runCatching {
-                repository.saveHttpTransaction(
-                    request, response, tags, tlsVersion, cipherSuite, httpProtocol,
-                    certificateChain = certificateChain, timings = timings, pinning = pinning,
-                )
-                notify(repository.getTransactionCount(), repository.getErrorCount())
-            }
-        }
-    }
-
-    private fun notify(count: Int, errors: Int) {
-        if (config.showNotification) notificationManager.show(count, errors)
-    }
+    private fun NetstatRequest.withHeaders(headers: Map<String, List<String>>) = NetstatRequest(
+        method = method,
+        url = url,
+        headers = headers,
+        bodyRef = bodyRef,
+        bodySize = bodySize,
+        bodyPreview = bodyPreview,
+        contentType = contentType,
+        bodyTruncated = bodyTruncated,
+        bodyFullSize = bodyFullSize,
+        bodyOmitted = bodyOmitted,
+    )
 }

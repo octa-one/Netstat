@@ -1,174 +1,147 @@
 package aam.netstat.okhttp.internal
 
+import aam.netstat.internal.NetstatRuntime
+import aam.netstat.internal.data.ConnectionRecorder
 import aam.netstat.internal.data.TransactionRepository
-import aam.netstat.internal.data.WebSocketFrameBuffer
-import aam.netstat.internal.data.body.BodyStorage
 import aam.netstat.internal.data.db.PinningCapture
-import aam.netstat.internal.data.db.WebSocketFrameRecord
 import aam.netstat.internal.util.CertificateSerializer
 import android.os.SystemClock
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import okhttp3.CertificatePinner
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Reports one OkHttp WebSocket to core's [ConnectionRecorder], which owns the order, the batching
+ * and the row. What stays here is what only OkHttp knows: the handshake response with its TLS and
+ * pinning details, and which callback means which state.
+ *
+ * Every report is queued in the order it is made, so a socket that dies right after the 101 can no
+ * longer be left "open" by an open write committing after the failure, and a burst of frames lands
+ * in the order it arrived.
+ */
 internal class NetstatWebSocketListener(
     private val repository: TransactionRepository,
-    private val bodyStorage: BodyStorage,
     private val scope: CoroutineScope,
     private val delegate: WebSocketListener,
     private val tags: List<String>,
     private val certificatePinner: CertificatePinner? = null,
+    /**
+     * True when the app's sends go through a [NetstatWebSocket] ([aam.netstat.okhttp.NetstatOkHttp.newWebSocket]):
+     * the callbacks then hand the app that same socket, so a frame it sends from inside one — a
+     * STOMP CONNECT from onOpen, a reply from onMessage — is recorded like any other. A wrapped
+     * listener alone has no recording socket to give, and passes OkHttp's own through.
+     */
+    private val recordsSends: Boolean = false,
 ) : WebSocketListener() {
 
-    private val transactionIdDeferred = CompletableDeferred<Long>()
-    private val started = AtomicBoolean(false)
-
-    /** Tail of the lifecycle write chain — see [launchLifecycle]. Guarded by [lifecycleLock]. */
-    private val lifecycleLock = Any()
-    private var lifecycleTail: Job? = null
-
     @Volatile
-    private var frameBuffer: WebSocketFrameBuffer? = null
+    private var recorder: ConnectionRecorder? = null
 
     @Volatile
     private var startedAt = 0L
 
-    /**
-     * Runs [block] after every lifecycle write launched before it, so the row's status moves in
-     * callback order.
-     *
-     * OkHttp delivers onOpen/onClosing/onClosed/onFailure serially, but [scope] is backed by a
-     * multi-threaded dispatcher with no ordering between launches: a socket that dies right after
-     * the 101 runs onOpen's "open" write concurrently with onFailure's terminal write, and if
-     * "open" commits second the row is left ticking as a live connection with a close time and an
-     * error on it. Chaining each write onto the previous one's [Job] makes submission order the
-     * commit order regardless of which thread picks the coroutine up.
-     */
-    private fun launchLifecycle(block: suspend () -> Unit) {
-        synchronized(lifecycleLock) {
-            val previous = lifecycleTail
-            lifecycleTail = scope.launch {
-                // join() never rethrows, so one failed write cannot strand the rest of the chain.
-                previous?.join()
-                // Don't crash the app for logging failures.
-                runCatching { block() }
-            }
-        }
-    }
+    private var appSocket: NetstatWebSocket? = null
 
     /**
-     * Inserts the row for a handshake in flight (status "connecting").
-     *
-     * Called by [aam.netstat.okhttp.NetstatOkHttp.newWebSocket] before the socket is created, so a
-     * connection that never reaches 101 still has a row to fail on. Every callback calls it too and
-     * it runs at most once: a wrapped listener does not see its request until the first callback.
+     * The one recording socket for [webSocket], made by whichever comes first: newWebSocket's
+     * return, or a callback that beat it (OkHttp may call onOpen before newWebSocket returns). The
+     * app sees one socket object either way.
      */
-    fun onConnect(request: Request) {
-        if (!started.compareAndSet(false, true)) return
+    @Synchronized
+    fun adopt(webSocket: WebSocket): NetstatWebSocket =
+        appSocket ?: NetstatWebSocket(webSocket, this).also { appSocket = it }
+
+    private fun forApp(webSocket: WebSocket): WebSocket = if (recordsSends) adopt(webSocket) else webSocket
+
+    /**
+     * Opens the recorder — and with it the row, as "connecting". Called by
+     * [aam.netstat.okhttp.NetstatOkHttp.newWebSocket] before the socket is created, so a connection
+     * that never reaches 101 still has a row to fail on. Every callback calls it too and it runs at
+     * most once: a wrapped listener does not see its request until the first callback.
+     */
+    @Synchronized
+    fun onConnect(request: Request): ConnectionRecorder {
+        recorder?.let { return it }
         startedAt = SystemClock.elapsedRealtime()
-        val url = request.url.toString()
-        val requestHeaders = request.headers.toHeaderMap()
-        launchLifecycle {
-            try {
-                val id = repository.saveWebSocketConnecting(url, requestHeaders, tags)
-                frameBuffer = repository.newWebSocketFrameBuffer(scope)
-                transactionIdDeferred.complete(id)
-            } catch (e: Exception) {
-                // Frames and lifecycle updates awaiting the id bail out instead of hanging.
-                transactionIdDeferred.completeExceptionally(e)
-            }
-        }
+        return repository.openConnection(
+            url = webSocketUrl(request.url),
+            protocol = WEBSOCKET,
+            requestHeaders = request.headers.toHeaderMap(),
+            tags = tags,
+            scope = scope,
+        ).also { recorder = it }
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
-        onConnect(webSocket.request())
+        // First, so startedAt is set before the handshake is timed against it.
+        val recorder = onConnect(webSocket.request())
         val handshake = HandshakeCapture(response)
-        launchLifecycle {
-            val id = awaitTransactionId() ?: return@launchLifecycle
+        recorder.write { id ->
             handshake.completeOn(id)
             repository.updateTransactionStatusIfLive(id, "open")
         }
-        delegate.onOpen(webSocket, response)
+        delegate.onOpen(forApp(webSocket), response)
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-        enqueueFrame("received", "text", text.toByteArray(Charsets.UTF_8))
-        delegate.onMessage(webSocket, text)
+        onConnect(webSocket.request()).received(text)
+        delegate.onMessage(forApp(webSocket), text)
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        enqueueFrame("received", "binary", bytes.toByteArray())
-        delegate.onMessage(webSocket, bytes)
+        onConnect(webSocket.request()).received(bytes.toByteArray())
+        delegate.onMessage(forApp(webSocket), bytes)
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-        onConnect(webSocket.request())
-        enqueueCloseFrame("received", code, reason)
-        launchLifecycle {
-            val id = awaitTransactionId() ?: return@launchLifecycle
-            repository.updateTransactionStatusIfLive(id, "closing")
-        }
-        delegate.onClosing(webSocket, code, reason)
+        val recorder = onConnect(webSocket.request())
+        recorder.closeFrame("received", code, reason)
+        recorder.write { id -> repository.updateTransactionStatusIfLive(id, "closing") }
+        delegate.onClosing(forApp(webSocket), code, reason)
     }
 
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        onConnect(webSocket.request())
-        val closedAt = System.currentTimeMillis()
-        launchLifecycle {
-            val id = awaitTransactionId()
-            frameBuffer?.close()
-            if (id != null) repository.closeTransaction(id, "closed", closedAt)
-        }
-        delegate.onClosed(webSocket, code, reason)
+        onConnect(webSocket.request()).closed()
+        delegate.onClosed(forApp(webSocket), code, reason)
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         // A socket that failed during the handshake never saw onOpen, so this may be the callback
-        // that creates the row — the failure still has to land on it.
-        onConnect(webSocket.request())
-        val closedAt = System.currentTimeMillis()
-        val errorType = t.javaClass.simpleName
-        val errorMessage = t.message
+        // that creates the row — the failure still has to land on it, with the refusal it got.
+        val recorder = onConnect(webSocket.request())
         val handshake = response?.let { HandshakeCapture(it) }
-        launchLifecycle {
-            val id = awaitTransactionId()
-            frameBuffer?.close()
-            if (id == null) return@launchLifecycle
-            handshake?.completeOn(id)
-            repository.closeTransaction(id, "failed", closedAt)
-            repository.updateTransactionError(id, errorType, errorMessage)
-        }
-        delegate.onFailure(webSocket, t, response)
+        recorder.failed(
+            errorType = t.javaClass.simpleName,
+            errorMessage = t.message,
+            before = handshake?.let { capture -> { id -> capture.completeOn(id) } },
+        )
+        delegate.onFailure(forApp(webSocket), t, response)
     }
 
+    // Sent frames are reported by [NetstatWebSocket], which is only ever built after onConnect.
     fun onSendText(text: String) {
-        enqueueFrame("sent", "text", text.toByteArray(Charsets.UTF_8))
+        recorder?.sent(text)
     }
 
     fun onSendBytes(bytes: ByteString) {
-        enqueueFrame("sent", "binary", bytes.toByteArray())
+        recorder?.sent(bytes.toByteArray())
     }
 
     fun onSendClose(code: Int, reason: String?) {
-        enqueueCloseFrame("sent", code, reason ?: "")
+        recorder?.closeFrame("sent", code, reason)
     }
-
-    /** Awaits the row insert; null once it failed, so no caller blocks on a row that never lands. */
-    private suspend fun awaitTransactionId(): Long? =
-        runCatching { transactionIdDeferred.await() }.getOrNull()
 
     /** Handshake response read on the callback thread, applied once the row id is known. */
     private inner class HandshakeCapture(response: Response) {
         private val code = response.code
         private val headers = response.headers.toHeaderMap()
+        // The upgrade as it went out — with the Upgrade, Connection and Sec-WebSocket-* headers
+        // OkHttp adds, which the request the app built never had.
+        private val requestHeaders = response.request.headers.toHeaderMap()
         private val durationMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
         private val httpProtocol = response.protocol.toString()
         private val handshake = response.handshake
@@ -187,75 +160,41 @@ internal class NetstatWebSocketListener(
             repository.completeWebSocketHandshake(
                 transactionId, code, headers, durationMs, tlsVersion, cipherSuite, httpProtocol,
                 certificateChain = certificateChain, pinning = pinning,
-            )
-        }
-    }
-
-    private fun enqueueFrame(direction: String, opcode: String, payload: ByteArray) {
-        // Timestamped here, not in the coroutine: frames are ordered by timestamp, and the first
-        // ones may wait on the row insert while later ones do not.
-        val timestamp = System.currentTimeMillis()
-        scope.launch {
-            val id = awaitTransactionId() ?: return@launch
-            val preview = if (opcode == "text" && payload.size <= BodyStorage.BODY_PREVIEW_SIZE) {
-                String(payload, Charsets.UTF_8)
-            } else if (opcode == "text") {
-                String(payload, 0, BodyStorage.BODY_PREVIEW_SIZE, Charsets.UTF_8)
-            } else {
-                "[binary, ${formatPayloadSize(payload.size.toLong())}]"
-            }
-            val ref = if (payload.size > BodyStorage.BODY_PREVIEW_SIZE) {
-                bodyStorage.write(payload)
-            } else null
-
-            frameBuffer?.enqueue(
-                WebSocketFrameRecord(
-                    transactionId = id,
-                    timestamp = timestamp,
-                    direction = direction,
-                    opcode = opcode,
-                    payloadRef = ref,
-                    payloadPreview = preview,
-                    payloadSize = payload.size.toLong(),
-                    closeCode = null,
-                    closeReason = null,
-                )
-            )
-        }
-    }
-
-    private fun enqueueCloseFrame(direction: String, code: Int, reason: String) {
-        val timestamp = System.currentTimeMillis()
-        scope.launch {
-            val id = awaitTransactionId() ?: return@launch
-            frameBuffer?.enqueue(
-                WebSocketFrameRecord(
-                    transactionId = id,
-                    timestamp = timestamp,
-                    direction = direction,
-                    opcode = "close",
-                    payloadRef = null,
-                    payloadPreview = null,
-                    payloadSize = 0,
-                    closeCode = code,
-                    closeReason = reason,
-                )
+                requestHeaders = requestHeaders,
             )
         }
     }
 
     // Deliberately not Headers.toMultimap(), which lowercases header names.
+    /** Headers as stored — with the configured redactions applied, like every HTTP capture. */
     private fun okhttp3.Headers.toHeaderMap(): Map<String, List<String>> {
+        val redacted = NetstatRuntime.config().redactHeaders
         val map = mutableMapOf<String, List<String>>()
         for (name in names()) {
-            map[name] = values(name)
+            map[name] = if (redacted.any { it.equals(name, ignoreCase = true) }) {
+                listOf("**")
+            } else {
+                values(name)
+            }
         }
         return map
     }
 
-    private fun formatPayloadSize(bytes: Long): String = when {
-        bytes < 1024 -> "${bytes}B"
-        bytes < 1024 * 1024 -> "%.1fKB".format(bytes / 1024.0)
-        else -> "%.1fMB".format(bytes / (1024.0 * 1024.0))
+    /**
+     * The socket's URL as the app wrote it. OkHttp rewrites ws:// and wss:// to http:// and
+     * https:// on the way into a Request, so the scheme is mapped back.
+     */
+    private fun webSocketUrl(url: okhttp3.HttpUrl): String {
+        val text = url.toString()
+        return when (url.scheme) {
+            "https" -> "wss" + text.removePrefix("https")
+            "http" -> "ws" + text.removePrefix("http")
+            else -> text
+        }
+    }
+
+    private companion object {
+        /** Core's `ConnectionProtocol.WEBSOCKET`, which is internal to it. */
+        const val WEBSOCKET = "websocket"
     }
 }

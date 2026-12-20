@@ -1,19 +1,23 @@
 package aam.netstat.internal.export
 
 import aam.netstat.internal.data.db.TransactionDetail
+import okio.BufferedSink
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-internal object PlainTextExporter {
+internal object PlainTextExporter : Exporter() {
 
-    fun export(
-        transactions: List<TransactionDetail>,
-        bodyResolver: (String) -> ByteArray?,
-    ): String {
-        return transactions.joinToString("\n\n${"=".repeat(60)}\n\n") { detail ->
-            exportSingle(detail, bodyResolver)
+    override fun open(sink: BufferedSink, bodyResolver: (String) -> ByteArray?) = object : ExportDocument {
+        private var first = true
+
+        override fun add(detail: TransactionDetail) {
+            if (!first) sink.writeUtf8("\n\n${"=".repeat(60)}\n\n")
+            first = false
+            sink.writeUtf8(exportSingle(detail, bodyResolver))
         }
+
+        override fun finish() = Unit
     }
 
     private fun exportSingle(
@@ -48,8 +52,14 @@ internal object PlainTextExporter {
             if (bytes != null) {
                 sb.appendLine()
                 sb.appendLine("--- Request Body ---")
-                sb.appendLine(tryDecodeBody(bytes, req.contentType))
+                sb.appendLine(bodyText(bytes, req.contentType, req.truncated))
+                if (req.truncated) sb.appendLine("[${cutBodyNote(bytes.size.toLong(), req.fullSize)}]")
             }
+        }
+        req?.missingBodyNote()?.let {
+            sb.appendLine()
+            sb.appendLine("--- Request Body ---")
+            sb.appendLine("[$it]")
         }
 
         sb.appendLine()
@@ -63,18 +73,34 @@ internal object PlainTextExporter {
             if (bytes != null) {
                 sb.appendLine()
                 sb.appendLine("--- Response Body ---")
-                sb.appendLine(tryDecodeBody(bytes, resp.contentType))
+                sb.appendLine(bodyText(bytes, resp.contentType, resp.truncated))
+                if (resp.truncated) sb.appendLine("[${cutBodyNote(bytes.size.toLong(), resp.fullSize)}]")
+            }
+        }
+
+        // A connection's traffic is its messages.
+        if (detail.messages.isNotEmpty()) {
+            val timeFormat = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
+            sb.appendLine()
+            sb.appendLine("--- Messages (${detail.messages.size}) ---")
+            detail.messages.forEach { message ->
+                val arrow = if (message.status == "sent") "->" else "<-"
+                val kind = listOfNotNull(message.subtype, message.label?.takeIf { it != message.subtype })
+                    .joinToString(" ")
+                val payload = message.payload(bodyResolver)
+                val body = when {
+                    message.closeCode != null -> "${message.closeCode} ${message.closeReason.orEmpty()}".trim()
+                    payload.text != null -> payload.text + if (payload.truncated) " […]" else ""
+                    payload.base64 != null -> "[binary, ${message.size ?: 0} bytes] ${payload.base64}"
+                    else -> "[binary, ${message.size ?: 0} bytes, not kept]"
+                }
+                sb.appendLine("${timeFormat.format(Instant.ofEpochMilli(message.timestamp))} $arrow $kind  $body")
             }
         }
 
         return sb.toString()
     }
 
-    private fun tryDecodeBody(bytes: ByteArray, contentType: String?): String {
-        val isText = contentType?.let {
-            it.contains("text") || it.contains("json") || it.contains("xml") || it.contains("form")
-        } ?: true
-        return if (isText) String(bytes, Charsets.UTF_8)
-        else "[binary, ${bytes.size} bytes]"
-    }
+    private fun bodyText(bytes: ByteArray, contentType: String?, truncated: Boolean): String =
+        decodeText(bytes, contentType, truncated) ?: "[binary, ${bytes.size} bytes]"
 }

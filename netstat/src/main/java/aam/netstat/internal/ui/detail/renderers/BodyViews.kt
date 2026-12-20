@@ -15,18 +15,16 @@ internal const val HEX_LABEL = "Hex"
 
 /**
  * Label the design gives each built-in decoded view (1e "JSON", 2c "Image", 2d "Form", 2e "XML",
- * 3g "GraphQL", 3m "Stream"), in the order they are offered.
+ * 3g "GraphQL"), in the order they are offered.
  *
- * GraphQL and Stream come before JSON deliberately: both bodies *are* JSON on the wire, and both
- * are unreadable that way — an operation buried in a `"query"` string, an answer split one token
- * per `data:` line. The first entry that claims the body wins, so the more specific reading is the
- * one the screen opens on, with Raw always a tap away.
+ * GraphQL comes before JSON deliberately: its body *is* JSON on the wire, and unreadable that way,
+ * the operation buried in a `"query"` string. The first entry that claims the body wins, so the more
+ * specific reading is the one the screen opens on, with Raw always a tap away.
  */
 private val builtInViews: List<Pair<String, BodyRenderer>> = listOf(
     GRAPHQL_LABEL to GraphQlRenderer(),
-    STREAM_LABEL to StreamRenderer(),
     "JSON" to JsonRenderer(),
-    "Image" to ImageRenderer(),
+    IMAGE_LABEL to ImageRenderer(),
     "Form" to FormDataRenderer(),
     "XML" to XmlRenderer(),
 )
@@ -65,3 +63,16 @@ internal fun resolveBodyViews(
     if (!binary) views += BodyView(HEX_LABEL, null)
     return views
 }
+
+/**
+ * The built-in views [resolveBodyViews] did not offer, for the reader to force: a content type can
+ * be wrong (XML sent as `text/plain`), and nothing else says what the body is. Each of them says so
+ * itself when the body turns out not to be that. Not `inMemory` leaves only what reads the file.
+ *
+ * A host's renderer that refused the body is left out: `Render` is promised a body `canRender`
+ * accepted, and one that throws while composing takes the app down.
+ */
+internal fun otherBodyViews(offered: List<BodyView>, inMemory: Boolean): List<BodyView> =
+    builtInViews
+        .filter { (label, renderer) -> offered.none { it.label == label } && (inMemory || renderer is ImageRenderer) }
+        .map { (label, renderer) -> BodyView(label, renderer) }

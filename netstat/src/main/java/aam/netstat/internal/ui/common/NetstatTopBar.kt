@@ -3,14 +3,10 @@ package aam.netstat.internal.ui.common
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,8 +26,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The flat detail-screen top bar: screen-colored container, back arrow, Roboto 15 title
- * (with an optional inline [titleBadge] chip) over a mono muted [subtitle], trailing
- * [actions], and an optional 1dp hairline under the bar ([showDivider]).
+ * (with an optional inline [titleBadge] chip) over a mono muted [subtitle], and trailing
+ * [actions]. No rule under it: what scrolls beneath draws its own ([scrollEdge]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,7 +38,6 @@ internal fun NetstatTopBar(
     subtitle: String? = null,
     titleBadge: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    showDivider: Boolean = false,
 ) {
     Column(modifier) {
         TopAppBar(
@@ -70,9 +65,6 @@ internal fun NetstatTopBar(
             actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(containerColor = NetstatColors.Screen),
         )
-        if (showDivider) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.AppBarDivider))
-        }
     }
 }
 
@@ -86,7 +78,6 @@ private fun NetstatTopBarPreview() {
             title = "Response",
             subtitle = "GET /api/v2/feed",
             onBack = {},
-            showDivider = true,
             actions = {
                 IconButton(onClick = {}) {
                     Icon(Icons.Default.Share, contentDescription = "Export", tint = NetstatColors.TextSecondary)

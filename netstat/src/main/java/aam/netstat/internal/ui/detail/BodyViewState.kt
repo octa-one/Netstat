@@ -28,8 +28,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /** Cap resolved matches — navigating past a few thousand hits is impractical anyway. */
 private const val MATCH_CAP = 5_000
 
-/** How long the query has to settle before the file is scanned again. */
-private const val SEARCH_DEBOUNCE_MS = 120L
+/** How long the query has to settle before the body is searched again. */
+internal const val SEARCH_DEBOUNCE_MS = 120L
 
 /**
  * Matches over a body file in the file's **byte-offset space** — the single coordinate system the
@@ -94,7 +94,11 @@ internal class BodyViewState(private val scope: CoroutineScope) {
     /** The query the viewers act on: an empty field means no search, not a search for "". */
     val activeQuery: String? get() = query.ifEmpty { null }
 
+    /** Whether [selectedLabel] is the user's answer; until it is, the card follows the body's first view. */
+    private var viewPicked = false
+
     fun selectView(label: String) {
+        viewPicked = true
         if (label == selectedLabel) return
         selectedLabel = label
         // A different view is a different body: its matches are not this view's matches.
@@ -103,7 +107,11 @@ internal class BodyViewState(private val scope: CoroutineScope) {
 
     /** Points the card at [label] unless the user already picked a view for this body. */
     fun defaultView(label: String?) {
-        if (selectedLabel == null) selectedLabel = label
+        // Not only when nothing is selected: a response still in progress has no type yet and offers
+        // Raw first, and its image or JSON would then stay on Raw once it arrived.
+        if (viewPicked || label == selectedLabel) return
+        selectedLabel = label
+        currentMatchIndex = 0
     }
 
     /** Drops a selection the current body has no view for (a new payload, a fallback to Text). */
@@ -173,7 +181,7 @@ internal class BodyViewState(private val scope: CoroutineScope) {
 
     private var searchKey: Any? = null
     private var searchJob: Job? = null
-    private var indexKey: Any? = null
+    private var indexKey: Pair<String, Int>? = null
     private var indexJob: Job? = null
 
     private var searcher: FileTextSearcher? = null

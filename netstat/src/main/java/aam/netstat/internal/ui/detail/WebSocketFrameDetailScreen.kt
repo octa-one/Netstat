@@ -1,27 +1,28 @@
 package aam.netstat.internal.ui.detail
 
+import aam.netstat.internal.ui.common.ConnectionWords
 import aam.netstat.internal.data.db.WebSocketFrameRecord
 import aam.netstat.internal.di.webSocketFrameDetailFactory
-import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.CardHeaderDivider
+import aam.netstat.internal.ui.common.CardSectionHeader
 import aam.netstat.internal.ui.common.CopyIconButton
 import aam.netstat.internal.ui.common.NetstatCard
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatDrillRow
-import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.NetstatSearchLayer
 import aam.netstat.internal.ui.common.StatCell
+import aam.netstat.internal.ui.common.StatRow
 import aam.netstat.internal.ui.common.WsDirectionBadge
+import aam.netstat.internal.ui.common.aboveSystemBottom
 import aam.netstat.internal.ui.common.formatSize
 import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.common.systemBottomInset
-import aam.netstat.internal.ui.detail.json.JsonDocumentState
 import aam.netstat.internal.ui.detail.renderers.BodyView
 import aam.netstat.internal.ui.detail.renderers.RAW_LABEL
 import aam.netstat.internal.ui.preview.PreviewData
-import aam.netstat.internal.ui.theme.MonoFamily
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import aam.netstat.internal.ui.theme.RolePalette
 import aam.netstat.internal.ui.theme.methodColors
 import aam.netstat.internal.ui.theme.wsDirectionColors
 import androidx.compose.foundation.background
@@ -29,18 +30,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -52,17 +49,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -98,240 +92,253 @@ internal fun WebSocketFrameDetailScreen(
     onBack: () -> Unit,
     onNavigateToConnection: (Long) -> Unit = {},
 ) {
-    // Prev/next re-target this screen at a sibling frame by swapping the id in place,
-    // which re-keys the ViewModel below (self-contained; needs no extra nav route).
-    var currentFrameId by rememberSaveable(frameId) { mutableStateOf(frameId) }
     val viewModel: WebSocketFrameDetailViewModel = viewModel(
-        key = "ws-frame-$currentFrameId",
-        factory = webSocketFrameDetailFactory(currentFrameId),
+        key = "ws-frame-$frameId",
+        factory = webSocketFrameDetailFactory(frameId),
     )
-    val frame by viewModel.frame.collectAsState(initial = null)
-    val siblings by viewModel.siblingFrames.collectAsState(initial = emptyList())
-    val connectionUrl by viewModel.connectionUrl.collectAsState(initial = null)
-    val currentFrame = frame
+    val frameState by viewModel.frame.collectAsState()
+    val messageCount by viewModel.messageCount.collectAsState()
+    val connectionUrl by viewModel.connectionUrl.collectAsState()
+    val knownWords by viewModel.words.collectAsState()
+    val words = knownWords ?: ConnectionWords.of(null)
+    val currentFrame = (frameState as? FrameState.Present)?.frame
     val copy = rememberCopyAction()
 
     val payload by viewModel.payload.collectAsState()
     val payloadText = remember(payload) { payload.bytes?.decodeToString()?.takeIf { it.isNotBlank() } }
-    val copyPayload = { payloadText?.let { copy(it, "Payload copied") } }
+    val copyPayload = { payloadText?.let { copy(it) } }
 
-    val index = siblings.indexOfFirst { it.id == currentFrameId }
-    val total = siblings.size
-    val prevId = siblings.getOrNull(index - 1)?.id
-    val nextId = siblings.getOrNull(index + 1)?.id
+    val state = viewModel.view
+    val views = payload.views
+    // Once the payload has loaded, its first view is the default — unless the user already picked one.
+    LaunchedEffect(views) { state.defaultView(views.firstOrNull()?.label) }
+    val view = payload.viewFor(state.selectedLabel)
+    val canSearch = payload.bytes != null && view?.supportsSearch() == true
+    val searchActive = state.searchOpen && canSearch
 
     NetstatDetailScaffold(
-        title = "Frame",
+        title = words.message.replaceFirstChar { it.uppercase() },
         subtitle = connectionUrl?.takeIf { it.isNotBlank() },
         onBack = onBack,
-        showDivider = false,
-        titleBadge = currentFrame?.let { { WsDirectionBadge(it.direction, compact = true) } },
-        loading = currentFrame == null,
+        titleBadge = currentFrame?.let { { WsDirectionBadge(it.direction) } },
+        loading = frameState == FrameState.Loading || (currentFrame != null && knownWords == null),
+        // Lifted above the floating search card / FAB, as on the body screen.
+        snackbarModifier = Modifier.padding(bottom = if (searchActive) 120.dp else 84.dp),
         actions = {
-            IconButton(onClick = { copyPayload() }) {
+            IconButton(onClick = { copyPayload() }, enabled = payloadText != null) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy payload", tint = NetstatColors.TextSecondary)
             }
         },
-        bottomBar = {
-            if (currentFrame != null && total > 0) {
-                FrameNavigatorBar(
-                    index = index,
-                    total = total,
-                    direction = currentFrame.direction,
-                    prevEnabled = prevId != null,
-                    nextEnabled = nextId != null,
-                    onPrev = { prevId?.let { currentFrameId = it } },
-                    onNext = { nextId?.let { currentFrameId = it } },
-                )
-            }
-        },
     ) { innerPadding ->
-        if (currentFrame != null) {
-            Column(
+        if (frameState == FrameState.Gone) {
+            // Cleared while open (the capture was cleared, the socket deleted): say so and offer
+            // the way out, instead of a spinner waiting for a row that will never come back.
+            EmptyBodyState(
+                title = "This ${words.message} is gone",
+                message = "It was deleted after this screen opened — the capture was cleared or its ${words.thing} was deleted.",
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+            )
+        }
+        if (currentFrame != null && knownWords != null) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    // So the search card's keyboard padding adds the IME only, not what the
+                    // Scaffold already put under this box.
+                    .consumeWindowInsets(innerPadding),
             ) {
-                FrameGrid(currentFrame)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // The payload card scrolls inside itself and ends here, so it is the card
+                        // that clears the navigation bar.
+                        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // While searching the payload is the subject: the metadata above it steps aside,
+                    // as the body screen collapses its headers, so the keyboard leaves it some room.
+                    if (!searchActive) {
+                        FrameGrid(currentFrame, words)
 
-                currentFrame.closeCode?.let { code ->
-                    NetstatCard(modifier = Modifier.fillMaxWidth()) {
-                        CardLabelText("Close")
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "$code" + (currentFrame.closeReason?.let { " · $it" } ?: ""),
-                            style = NetstatType.StatValueSmall.copy(fontSize = 14.sp),
+                        currentFrame.closeCode?.let { code ->
+                            NetstatCard(modifier = Modifier.fillMaxWidth()) {
+                                CardLabelText("Close")
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    if (words.isWebSocket) wsCloseLabel(code, currentFrame.closeReason) else "$code",
+                                    style = NetstatType.StatValueSmall.copy(fontSize = 14.sp),
+                                )
+                            }
+                        }
+
+                        val wsRole = methodColors("WS")
+                        NetstatDrillRow(
+                            title = "Connection",
+                            onClick = { onNavigateToConnection(currentFrame.transactionId) },
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            iconTint = wsRole.content,
+                            iconBg = wsRole.container,
+                            subtitle = listOfNotNull(
+                                connectionUrl?.takeIf { it.isNotBlank() } ?: words.title,
+                                messageCount?.let(words::count),
+                            ).joinToString(" · "),
+                        )
+                    }
+
+                    PayloadCard(
+                        payload = payload,
+                        words = words,
+                        view = view,
+                        state = state,
+                        documents = viewModel.documents,
+                        onCopy = { copyPayload() },
+                        copyEnabled = payloadText != null,
+                        bottomInset = if (searchActive) SearchBarInset else 0.dp,
+                        // 1n gives the payload the rest of the screen and lets it scroll itself.
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (canSearch) {
+                    NetstatSearchLayer(
+                        expanded = searchActive,
+                        onExpand = { state.openSearch() },
+                        contentDescription = "Search payload",
+                        modifier = Modifier.align(Alignment.BottomCenter).aboveSystemBottom(),
+                    ) { focusRequester ->
+                        BodySearchBar(
+                            query = state.query,
+                            onQueryChange = { state.updateQuery(it) },
+                            matchCount = state.matchCount,
+                            currentMatchIndex = state.currentMatchIndex,
+                            options = state.options,
+                            onOptionsChange = { state.updateOptions(it) },
+                            onPrev = { state.previousMatch() },
+                            onNext = { state.nextMatch() },
+                            onClose = { state.closeSearch() },
+                            focusRequester = focusRequester,
                         )
                     }
                 }
-
-                val wsRole = methodColors("WS")
-                NetstatDrillRow(
-                    title = "Connection",
-                    onClick = { onNavigateToConnection(currentFrame.transactionId) },
-                    icon = Icons.AutoMirrored.Filled.ShowChart,
-                    iconTint = wsRole.content,
-                    iconBg = wsRole.container,
-                    subtitle = "${connectionUrl?.takeIf { it.isNotBlank() } ?: "WebSocket"} · $total frames",
-                )
-
-                PayloadCard(
-                    payload = payload,
-                    state = viewModel.view,
-                    json = viewModel.json,
-                    onCopy = { copyPayload() },
-                    copyEnabled = payloadText != null,
-                    // 1n gives the payload the rest of the screen and lets it scroll itself.
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }
 }
 
 @Composable
-private fun FrameGrid(frame: WebSocketFrameRecord) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatCell(
-            label = "Direction",
-            value = directionLabel(frame.direction),
-            modifier = Modifier.weight(1f),
-            valueColor = wsDirectionColors(frame.direction).content,
-            valueFontSize = 15.sp,
-            valueFontFamily = FontFamily.Default,
-            leadingIcon = directionArrow(frame.direction),
-        )
-        val opcodeName = frame.opcode.lowercase()
-        StatCell(
-            label = "Opcode",
-            value = opcodeName,
-            modifier = Modifier.weight(1f),
-            valueFontSize = 15.sp,
-            valueSuffix = opcodeHex(opcodeName),
-            valueSuffixColor = NetstatColors.TextMuted,
-        )
-    }
-    Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatCell("Size", formatSize(frame.payloadSize), Modifier.weight(1f), valueFontSize = 15.sp)
-        StatCell("Time", FRAME_TIME_FORMAT.format(Instant.ofEpochMilli(frame.timestamp)), Modifier.weight(1f), valueFontSize = 14.sp)
+private fun FrameGrid(frame: WebSocketFrameRecord, words: ConnectionWords = ConnectionWords.of(null)) {
+    // Its own column: emitted straight into the screen's spacedBy(12) column, the spacer between
+    // the rows added to that gap and the grid opened up vertically.
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatRow { cell ->
+            StatCell(
+                label = "Direction",
+                value = directionLabel(frame.direction),
+                modifier = cell,
+                valueColor = wsDirectionColors(frame.direction).content,
+                valueFontSize = 15.sp,
+                valueFontFamily = FontFamily.Default,
+                leadingIcon = directionArrow(frame.direction),
+            )
+            val opcodeName = frame.opcode.lowercase()
+            if (words.isWebSocket) {
+                StatCell(
+                    label = "Opcode",
+                    value = opcodeName,
+                    modifier = cell,
+                    valueFontSize = 15.sp,
+                    valueSuffix = opcodeHex(opcodeName),
+                    valueSuffixColor = NetstatColors.TextMuted,
+                )
+            } else {
+                // No opcodes outside a WebSocket: what the host called the message, else its payload kind.
+                StatCell(
+                    label = if (frame.gqlType != null) "Type" else "Payload",
+                    value = frame.gqlType ?: opcodeName,
+                    modifier = cell,
+                    valueFontSize = 15.sp,
+                )
+            }
+        }
+        // What the message is about — a topic, an operation — when it says.
+        if (!words.isWebSocket && frame.gqlOperationName != null) {
+            StatCell("Name", frame.gqlOperationName, Modifier.fillMaxWidth(), valueFontSize = 14.sp)
+        }
+        StatRow { cell ->
+            StatCell("Size", formatSize(frame.payloadSize), cell, valueFontSize = 15.sp)
+            StatCell("Time", FRAME_TIME_FORMAT.format(Instant.ofEpochMilli(frame.timestamp)), cell, valueFontSize = 14.sp)
+        }
     }
 }
 
 /**
  * 1n's payload pane: the shared body stack, not a private renderer. [resolveBodyViews] picks the
- * view (a host-registered [aam.netstat.api.BodyRenderer] first, then JSON/Image/Form/XML, then Raw
- * or — for a binary frame — Hex) and [BodySection] draws it, so frames get the same JSON tree,
- * hex dump and large-payload handling as HTTP bodies.
+ * views (a host-registered [aam.netstat.api.BodyRenderer] first, then JSON/Image/Form/XML, then Raw
+ * or — for a binary frame — Hex) and the body screen's own pieces draw them: the same view pills
+ * and wrap button ([ViewToggleRow]), the same [BodySection], the same search. A frame is a body
+ * without headers, and reading one should not be a lesser experience than reading a response.
  */
 @Composable
 private fun PayloadCard(
     payload: BodyPayload,
+    words: ConnectionWords,
+    view: BodyView?,
     state: BodyViewState,
-    json: JsonDocumentState,
+    documents: BodyDocuments,
     onCopy: () -> Unit,
     copyEnabled: Boolean,
+    bottomInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     val bytes = payload.bytes
     val views = payload.views
-    LaunchedEffect(views) {
-        state.defaultView(views.firstOrNull()?.label)
-        state.reconcileView(views.map { it.label })
-    }
-    val view = views.firstOrNull { it.label == state.selectedLabel } ?: views.firstOrNull()
 
     NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-        // Tight vertical padding: the 40dp copy target sets this row's height (design keeps ~46dp).
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = if (copyEnabled) 3.dp else 14.dp, top = 3.dp, bottom = 3.dp)
-                .heightIn(min = 40.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Payload", style = NetstatType.CardTitle)
-            if (view != null && bytes != null) {
-                Spacer(Modifier.width(8.dp))
-                Pill(
-                    view.label.uppercase(),
-                    RolePalette.Green,
-                    fontSize = 11.sp,
-                    radius = 8.dp,
-                    horizontal = 8.dp,
-                    vertical = 2.dp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            if (copyEnabled) {
-                CopyIconButton(contentDescription = "Copy payload", onClick = onCopy)
-            }
+        CardSectionHeader(
+            title = "Payload",
+            badge = {
+                if (bytes != null) {
+                    Text(formatSize(bytes.size.toLong()), style = NetstatType.Meta.copy(fontSize = 11.sp))
+                }
+            },
+            action = if (copyEnabled) {
+                { CopyIconButton(contentDescription = "Copy payload", onClick = onCopy) }
+            } else {
+                null
+            },
+        )
+        // Not a [NetstatSectionCard]: what hangs under this header is one body view that takes the
+        // rest of the card by weight, not a list of rows.
+        CardHeaderDivider()
+        if (bytes != null && view != null) {
+            ViewToggleRow(
+                views = views,
+                otherViews = payload.otherViews,
+                selected = view.label,
+                onSelect = { state.selectView(it) },
+                showWrap = view.supportsWrap(),
+                wrapLines = state.wrapLines,
+                onToggleWrap = { state.toggleWrap() },
+            )
         }
-        CardRowDivider()
         BodySection(
             view = view ?: BodyView(RAW_LABEL, null),
             bytes = bytes,
             file = payload.file,
             state = state,
-            json = json,
+            documents = documents,
             modifier = Modifier.weight(1f),
+            bottomInset = bottomInset,
             emptyTitle = "Empty payload",
-            emptyMessage = "This frame carried no payload.",
+            emptyMessage = "This ${words.message} carried no payload.",
         )
     }
 }
 
 @Composable
-private fun FrameNavigatorBar(
-    index: Int,
-    total: Int,
-    direction: String,
-    prevEnabled: Boolean,
-    nextEnabled: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().background(NetstatColors.Screen)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.DividerStrong))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onPrev, enabled = prevEnabled, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "Previous frame",
-                    tint = if (prevEnabled) NetstatColors.TextSecondary else NetstatColors.Outline,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Text(
-                "Frame ${index + 1} / $total · ${direction.lowercase()}",
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                fontFamily = MonoFamily,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = NetstatColors.TextTertiary,
-            )
-            IconButton(onClick = onNext, enabled = nextEnabled, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "Next frame",
-                    tint = if (nextEnabled) NetstatColors.TextSecondary else NetstatColors.Outline,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun CardLabelText(text: String) {
-    Text(text.uppercase(), style = NetstatType.SectionLabel.copy(letterSpacing = 0.6.sp))
+    Text(text.uppercase(), style = NetstatType.SectionLabel)
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)

@@ -1,10 +1,13 @@
 package aam.netstat.internal.ui.list
 
+import aam.netstat.internal.ui.common.CardActionPadding
+import aam.netstat.internal.ui.common.NetstatCard
 import aam.netstat.internal.ui.common.NetstatFilledButton
 import aam.netstat.internal.ui.common.NetstatSheet
 import aam.netstat.internal.ui.common.NetstatTonalIconButton
+import aam.netstat.internal.ui.common.netstatCardSurface
+import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.theme.NetstatColors
-import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import android.content.Context
@@ -26,10 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,9 +47,8 @@ internal fun SharePresetSheet(
     name: String,
     filter: FilterState,
     onDismiss: () -> Unit,
-    onCopied: (String) -> Unit = {},
 ) {
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopyAction()
     val context = LocalContext.current
     val text = remember(name, filter) { filter.toPresetString(name) }
 
@@ -60,12 +59,8 @@ internal fun SharePresetSheet(
         ) {
             PresetIdentityCard(name, filter)
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(NetstatShapes.Card)
-                    .background(NetstatColors.Card)
-                    .padding(14.dp),
+            NetstatCard(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Preset string".uppercase(), style = NetstatType.SectionLabel)
@@ -86,8 +81,7 @@ internal fun SharePresetSheet(
                     label = "Copy string",
                     icon = Icons.Default.ContentCopy,
                     onClick = {
-                        clipboard.setText(AnnotatedString(text))
-                        onCopied("Preset string copied")
+                        copy(text)
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f),
@@ -111,9 +105,8 @@ private fun PresetIdentityCard(name: String, filter: FilterState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(NetstatColors.AccentContainer)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .netstatCardSurface(NetstatColors.AccentContainer)
+            .padding(CardActionPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -155,19 +148,15 @@ private fun SharePresetPreview() {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             val filter = FilterState(
-                method = "POST",
+                methods = setOf("POST"),
                 statusBuckets = setOf("4xx", "5xx"),
                 includeTags = setOf("checkout"),
                 minDuration = 500,
                 host = "api.example.com",
             )
             PresetIdentityCard("Checkout debugging", filter)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(NetstatShapes.Card)
-                    .background(NetstatColors.Card)
-                    .padding(14.dp),
+            NetstatCard(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Preset string".uppercase(), style = NetstatType.SectionLabel)

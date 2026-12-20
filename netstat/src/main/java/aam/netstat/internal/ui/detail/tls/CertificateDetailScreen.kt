@@ -2,33 +2,26 @@ package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.ui.common.BannerTone
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
+import aam.netstat.internal.ui.common.NetstatFieldGroupCard
 import aam.netstat.internal.ui.common.StateBanner
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
-import aam.netstat.internal.ui.theme.SectionLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Shield
@@ -59,14 +52,14 @@ internal fun CertificateDetailScreen(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
-    val detail by viewModel.detail.collectAsState(initial = null)
-    val certs = viewModel.sections.collectAsState().value.certificates
+    val sections by viewModel.sections.collectAsState()
+    val certs = sections.certificates
     val cert = certs.getOrNull(chainIndex)
     NetstatDetailScaffold(
         title = cert?.let { extractCN(it.subject) } ?: "Certificate",
         subtitle = cert?.let { chainRole(chainIndex, certs.lastIndex) },
         onBack = onBack,
-        loading = detail == null,
+        loading = !sections.loaded,
     ) { innerPadding ->
         when {
             cert == null -> Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -94,12 +87,7 @@ private fun CertificateDetailContent(
     val expired = cert.isExpired || validity?.expired == true
     val expiringSoon = !expired && validity != null && validity.daysRemaining <= EXPIRING_SOON_DAYS
 
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    NetstatCardColumn(modifier = modifier) {
         StateBanner(
             tone = when {
                 expired -> BannerTone.Error
@@ -115,36 +103,25 @@ private fun CertificateDetailContent(
             icon = if (expired || expiringSoon) Icons.Outlined.GppMaybe else Icons.Outlined.Shield,
         )
 
-        NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-            SectionLabel("Subject")
-            Spacer(Modifier.height(11.dp))
+        NetstatFieldGroupCard("Subject") {
             LabeledMonoValue("Common name", "CN = ${extractCN(cert.subject)}")
-            extractOrg(cert.subject)?.let { org ->
-                Spacer(Modifier.height(11.dp))
-                LabeledMonoValue("Organisation", org)
-            }
-            Spacer(Modifier.height(11.dp))
+            extractOrg(cert.subject)?.let { org -> LabeledMonoValue("Organisation", org) }
             LabeledMonoValue("Issued by", issuerLabel(cert.issuer))
         }
 
-        NetstatCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-            SectionLabel("Key & signature")
-            Spacer(Modifier.height(11.dp))
+        NetstatFieldGroupCard("Key & signature") {
             LabeledMonoValue("Public key", cert.publicKeyAlgorithm.ifBlank { "—" })
-            Spacer(Modifier.height(11.dp))
             LabeledMonoValue("Signature", cert.signatureAlgorithm.ifBlank { "—" })
-            Spacer(Modifier.height(11.dp))
             LabeledMonoValue("Serial", formatSerial(cert.serialNumber))
         }
 
         if (cert.subjectAltNames.isNotEmpty()) SanCard(cert.subjectAltNames)
 
         FingerprintsCard(cert) { label, value ->
-            copy(value, "$label fingerprint copied")
+            copy(value)
         }
 
         ValidityCard(cert, validity, expired)
-        Spacer(Modifier.height(4.dp))
     }
 }
 
@@ -163,14 +140,12 @@ private fun chainSummary(certs: List<CertificateInfo>, index: Int): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SanCard(sans: List<String>, modifier: Modifier = Modifier) {
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        SectionLabel("Subject alternative names")
-        Spacer(Modifier.height(11.dp))
+    NetstatFieldGroupCard("Subject alternative names", modifier = modifier) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             sans.forEach { san ->
                 Text(
                     san,
-                    style = NetstatType.Value.copy(fontSize = 12.sp),
+                    style = NetstatType.Chip,
                     modifier = Modifier.clip(NetstatShapes.Chip).background(NetstatColors.ChipBg)
                         .padding(horizontal = 11.dp, vertical = 5.dp),
                 )
@@ -185,23 +160,17 @@ private fun FingerprintsCard(
     modifier: Modifier = Modifier,
     onCopy: (String, String) -> Unit,
 ) {
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-        Column(Modifier.padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 4.dp)) {
-            SectionLabel("Fingerprints")
-        }
-        CardRowDivider()
+    // Two digests, chosen when this screen was written: nothing to count, nothing to collapse.
+    NetstatFieldGroupCard("Fingerprints", modifier = modifier) {
         FingerprintRow(
             "SHA-256",
             cert.sha256Fingerprint,
             onCopy = { onCopy("SHA-256", cert.sha256Fingerprint) },
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
         )
-        CardRowDivider()
         FingerprintRow(
             "SHA-1",
             cert.sha1Fingerprint,
             onCopy = { onCopy("SHA-1", cert.sha1Fingerprint) },
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
         )
     }
 }
@@ -218,30 +187,30 @@ private fun ValidityCard(
     val textTone = validityTextTone(validity, expired)
     // Only a cert in trouble tints its figures; a healthy one keeps the neutral scale.
     val toned = expired || (validity != null && validity.daysRemaining <= EXPIRING_SOON_DAYS)
-    NetstatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionLabel("Validity")
+    NetstatFieldGroupCard(
+        label = "Validity",
+        modifier = modifier,
+        trailing = {
             Text(
                 daysLeftLabel(validity, expired),
                 style = NetstatType.Meta.copy(color = if (toned) textTone else NetstatColors.TextPrimary),
             )
-        }
-        Spacer(Modifier.height(11.dp))
-        ValidityBar(progress = if (expired) 1f else (validity?.progress ?: 0.5f), tone = tone)
-        Spacer(Modifier.height(7.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(fromLabel, style = NetstatType.Meta.copy(fontSize = 11.sp))
-            Text(
-                toLabel,
-                style = NetstatType.Meta.copy(fontSize = 11.sp, color = if (toned) textTone else NetstatColors.TextMuted),
-            )
+        },
+    ) {
+        // The bar and the two dates under it are one figure, not two values, so they keep their
+        // own tighter gap inside the card's rhythm.
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ValidityBar(progress = if (expired) 1f else (validity?.progress ?: 0.5f), tone = tone)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(fromLabel, style = NetstatType.Meta.copy(fontSize = 11.sp))
+                Text(
+                    toLabel,
+                    style = NetstatType.Meta.copy(fontSize = 11.sp, color = if (toned) textTone else NetstatColors.TextMuted),
+                )
+            }
         }
     }
 }

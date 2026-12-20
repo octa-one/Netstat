@@ -47,7 +47,7 @@ internal fun NetstatMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier.width(236.dp),
         shape = RoundedCornerShape(14.dp),
-        containerColor = NetstatColors.Screen,
+        containerColor = NetstatColors.SurfaceHigh,
         shadowElevation = 8.dp,
         content = content,
     )

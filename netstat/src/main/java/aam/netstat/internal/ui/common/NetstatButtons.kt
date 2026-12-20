@@ -20,16 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Disabled fill / label of a filled action — the greyed "Apply and save" of 3p. */
-private val DisabledFill = NetstatColors.Divider
-private val DisabledLabel = Color(0xFFA9ACB6)
 
 /**
  * The design's filled action button: 48dp tall, 16dp radius, accent fill, optional leading glyph.
@@ -52,13 +48,13 @@ internal fun NetstatFilledButton(
         modifier = modifier
             .height(height)
             .clip(RoundedCornerShape(radius))
-            .background(if (enabled) NetstatColors.Accent else DisabledFill)
+            .background(if (enabled) NetstatColors.AccentFill else NetstatColors.Divider)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        val content = if (enabled) Color.White else DisabledLabel
+        val content = if (enabled) NetstatColors.OnAccentFill else NetstatColors.TextDisabled
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
         }

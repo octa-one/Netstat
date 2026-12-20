@@ -4,6 +4,7 @@ import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
+import aam.netstat.internal.ui.theme.RolePalette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,34 +38,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * Colors the design uses only for [StateBanner]. The pale 34dp icon tiles and the softer
- * success text pair have no equivalent in `NetstatColors` yet; promote them there if another
- * screen ever needs them.
- */
-private object BannerColors {
-    /** Success banner container (1v "Chain verified", 2r "Connected"). */
-    val SuccessContainer = Color(0xFFE4F3E9)
-    /** 34dp shield tile inside the success banner (1v). */
-    val SuccessTile = Color(0xFFC7E7D2)
-    /** Success banner title (1v, 2r) — lighter than the 1j hero's `SecureDark`. */
-    val SuccessTitle = Color(0xFF14522F)
-    /** Success banner subtitle (1v, 2r). */
-    val SuccessSubtitle = Color(0xFF3F6B54)
-    /** 34dp warning tile inside the amber banner (2y, 3a). */
-    val WarningTile = Color(0xFFF7E2B8)
-    /** 34dp warning tile inside the red banner (2z, 2t). */
-    val ErrorTile = Color(0xFFF6C9C1)
-}
+
+/** Tone of a [StateBanner] — the palette behind it is resolved by [colors]. */
+internal enum class BannerTone { Success, Warning, Error, Neutral }
 
 /**
- * Tone of a [StateBanner]: colors for the container, the status dot ([accent]), the pale icon
- * tile ([iconBox]) with its darker glyph ([iconTint]), and the title/subtitle text.
+ * Colors for the container, the status dot ([accent]), the pale icon tile ([iconBox]) with its
+ * darker glyph ([iconTint]), and the title/subtitle text.
  *
  * The icon tile is *pale container + dark glyph*, not solid accent + white glyph — the design
  * reserves the saturated fill for the dot variant.
  */
-internal enum class BannerTone(
+@Immutable
+internal class BannerColors(
     val container: Color,
     val accent: Color,
     val iconBox: Color,
@@ -71,34 +59,49 @@ internal enum class BannerTone(
     val subtitle: Color,
     /** Fill of the optional mono detail block. */
     val detailBlock: Color,
-) {
-    Success(
-        container = BannerColors.SuccessContainer,
+)
+
+@Composable
+@ReadOnlyComposable
+internal fun BannerTone.colors(): BannerColors = when (this) {
+    BannerTone.Success -> BannerColors(
+        container = NetstatColors.SuccessBanner,
         accent = NetstatColors.SecureGreen,
-        iconBox = BannerColors.SuccessTile,
+        iconBox = NetstatColors.SuccessTile,
         iconTint = NetstatColors.SecureGreen,
-        title = BannerColors.SuccessTitle,
-        subtitle = BannerColors.SuccessSubtitle,
-        detailBlock = BannerColors.SuccessTile,
-    ),
-    Warning(
+        title = NetstatColors.SuccessTitle,
+        subtitle = NetstatColors.SuccessSubtitle,
+        detailBlock = NetstatColors.SuccessTile,
+    )
+    BannerTone.Warning -> BannerColors(
         container = NetstatColors.WarningBanner,
         accent = NetstatColors.Warning,
-        iconBox = BannerColors.WarningTile,
+        iconBox = NetstatColors.WarningTile,
         iconTint = NetstatColors.WarningDark,
         title = NetstatColors.WarningDark,
         subtitle = NetstatColors.Warning,
-        detailBlock = BannerColors.WarningTile,
-    ),
-    Error(
+        detailBlock = NetstatColors.WarningTile,
+    )
+    // A finished state that is neither good nor bad news — a socket that closed normally. Card
+    // surface with the neutral role's tile, and the muted dot the connection screen uses for it.
+    BannerTone.Neutral -> BannerColors(
+        container = NetstatColors.Card,
+        accent = NetstatColors.TextMuted,
+        iconBox = RolePalette.Neutral.container,
+        iconTint = RolePalette.Neutral.content,
+        title = NetstatColors.TextPrimary,
+        subtitle = NetstatColors.TextTertiary,
+        detailBlock = RolePalette.Neutral.container,
+    )
+    BannerTone.Error -> BannerColors(
         container = NetstatColors.ErrorRowBg,
         accent = NetstatColors.Error,
-        iconBox = BannerColors.ErrorTile,
+        iconBox = NetstatColors.ErrorTile,
         iconTint = NetstatColors.OnErrorContainer,
         title = NetstatColors.OnErrorContainer,
         subtitle = NetstatColors.Error,
         detailBlock = NetstatColors.ErrorBlock,
-    ),
+    )
 }
 
 /**
@@ -116,12 +119,12 @@ internal fun StateBanner(
     /** Mono block under the banner — the close code and error of a failed socket (2t). */
     detailLines: List<String> = emptyList(),
 ) {
+    val c = tone.colors()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(tone.container)
-            .padding(horizontal = 15.dp, vertical = 13.dp),
+            .netstatCardSurface(c.container)
+            .padding(CardActionPadding),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
     Row(
@@ -129,39 +132,34 @@ internal fun StateBanner(
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         if (icon != null) {
-            Box(
-                modifier = Modifier.size(34.dp).clip(NetstatShapes.Chip).background(tone.iconBox),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = tone.iconTint, modifier = Modifier.size(18.dp))
-            }
+            IconTile(icon, tint = c.iconTint, background = c.iconBox, size = IconTileSize.Banner)
         } else {
             Box(
                 Modifier
                     .size(17.dp)
                     .clip(CircleShape)
-                    .background(tone.accent.copy(alpha = 0.18f))
+                    .background(c.accent.copy(alpha = 0.18f))
                     .padding(4.dp)
                     .clip(CircleShape)
-                    .background(tone.accent),
+                    .background(c.accent),
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = NetstatType.CardTitle.copy(fontSize = 13.5.sp, color = tone.title))
+            Text(title, style = NetstatType.CardTitle.copy(fontSize = 13.5.sp, color = c.title))
             if (subtitle != null) {
                 Spacer(Modifier.height(1.dp))
-                Text(subtitle, style = NetstatType.Meta.copy(fontSize = 11.5.sp, color = tone.subtitle))
+                Text(subtitle, style = NetstatType.Meta.copy(fontSize = 11.5.sp, color = c.subtitle))
             }
         }
     }
     if (detailLines.isNotEmpty()) {
         Text(
             detailLines.joinToString("\n"),
-            style = NetstatType.Meta.copy(fontSize = 12.sp, lineHeight = 18.5.sp, color = tone.title),
+            style = NetstatType.Meta.copy(fontSize = 12.sp, lineHeight = 18.5.sp, color = c.title),
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(NetstatShapes.Chip)
-                .background(tone.detailBlock)
+                .background(c.detailBlock)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         )
     }
@@ -169,9 +167,24 @@ internal fun StateBanner(
 }
 
 /** Tone of a [BodyNoticeBanner]: the tinted strip, its icon and its text color. */
-internal enum class NoticeTone(val container: Color, val accent: Color, val text: Color) {
-    Warning(NetstatColors.WarningBanner, NetstatColors.Warning, NetstatColors.WarningDark),
-    Neutral(NetstatColors.NoticeGrey, NetstatColors.TextTertiary, NetstatColors.TextSecondary),
+internal enum class NoticeTone { Warning, Neutral }
+
+@Immutable
+internal class NoticeColors(val container: Color, val accent: Color, val text: Color)
+
+@Composable
+@ReadOnlyComposable
+internal fun NoticeTone.colors(): NoticeColors = when (this) {
+    NoticeTone.Warning -> NoticeColors(
+        NetstatColors.WarningBanner,
+        NetstatColors.Warning,
+        NetstatColors.WarningDark,
+    )
+    NoticeTone.Neutral -> NoticeColors(
+        NetstatColors.NoticeGrey,
+        NetstatColors.TextTertiary,
+        NetstatColors.TextSecondary,
+    )
 }
 
 /**
@@ -186,16 +199,17 @@ internal fun BodyNoticeBanner(
     text: String,
     modifier: Modifier = Modifier,
 ) {
+    val c = tone.colors()
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.Divider))
         Row(
-            modifier = Modifier.fillMaxWidth().background(tone.container).padding(horizontal = 14.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().background(c.container).padding(horizontal = 14.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = tone.accent, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
             Text(
                 text,
-                style = NetstatType.Body.copy(fontSize = 12.sp, lineHeight = 17.5.sp, color = tone.text),
+                style = NetstatType.Body.copy(fontSize = 12.sp, lineHeight = 17.5.sp, color = c.text),
             )
         }
     }
@@ -249,7 +263,7 @@ internal fun NetstatEmptyHint(
             ) {
                 Text(
                     ctaLabel,
-                    style = NetstatType.Chip.copy(fontSize = 13.5.sp, color = NetstatColors.OnAccentContainer),
+                    style = NetstatType.Action.copy(fontSize = 13.5.sp, color = NetstatColors.OnAccentContainer),
                 )
             }
         }

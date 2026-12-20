@@ -4,8 +4,10 @@ import aam.netstat.api.Netstat
 import aam.netstat.internal.ui.navigation.NetstatNavHost
 import aam.netstat.internal.ui.theme.NetstatTheme
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -25,7 +27,9 @@ internal class NetstatActivity : ComponentActivity() {
         // Content draws under the navigation bar. The system's contrast scrim is left enforced —
         // it is what keeps three-button navigation legible over a scrolling feed, and the content
         // simply passes beneath it.
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         // Both extras are one-shot instructions about *this* launch. They are read once and struck
         // from the intent, because the intent outlives the Activity: without this a rotation
         // re-entered onCreate, found them still set, and re-opened the clear-all confirmation or

@@ -1,13 +1,13 @@
 package aam.netstat.internal.ui.common
 
-import aam.netstat.internal.ui.theme.MonoFamily
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
+import aam.netstat.internal.ui.theme.RoleColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -26,10 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -55,7 +52,6 @@ internal fun NetstatDrillRow(
     badgeText: String? = null,
     badgeContent: Color = NetstatColors.RequestBlue,
     badgeContainer: Color = NetstatColors.RequestBlueContainer,
-    badgeMono: Boolean = true,
     meta: String? = null,
     subtitle: String? = null,
     subtitleMono: Boolean = true,
@@ -67,35 +63,25 @@ internal fun NetstatDrillRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Box(
-                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(iconBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
-                }
+                IconTile(icon, tint = iconTint, background = iconBg)
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = NetstatType.CardTitle)
-                    if (badgeText != null) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            badgeText,
-                            fontFamily = if (badgeMono) MonoFamily else null,
-                            fontSize = if (badgeMono) 10.sp else 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeContent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(badgeContainer)
-                                .padding(horizontal = if (badgeMono) 7.dp else 8.dp, vertical = 2.dp),
-                        )
+                // On a narrow phone the meta takes a line of its own rather than breaking inside a size.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, style = NetstatType.CardTitle)
+                        if (badgeText != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Pill(badgeText, RoleColors(badgeContent, badgeContainer))
+                        }
                     }
-                    if (meta != null) {
-                        Spacer(Modifier.weight(1f))
-                        Text(meta, style = NetstatType.Meta.copy(fontSize = 11.sp))
-                    }
+                    if (meta != null) Text(meta, style = NetstatType.Meta.copy(fontSize = 11.sp))
                 }
                 if (subtitle != null) {
                     Spacer(Modifier.height(3.dp))

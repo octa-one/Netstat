@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The capture notification. Declared here so a host app gets it by depending on the
+         library; on Android 13+ it still needs a runtime grant before anything is shown. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application>
         <activity
             android:name=".internal.ui.NetstatActivity"
@@ -10,7 +14,7 @@
             android:windowSoftInputMode="adjustResize" />
 
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".internal.NetstatFileProvider"
             android:authorities="${applicationId}.netstat.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">

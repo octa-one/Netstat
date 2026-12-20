@@ -1,7 +1,9 @@
 package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.data.db.HttpResponseEntity
+import aam.netstat.internal.ui.common.CardRowPadding
 import aam.netstat.internal.ui.common.CopyIconButton
+import aam.netstat.internal.ui.common.CopyIconInset
 import aam.netstat.internal.ui.common.formatTlsVersion
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,16 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -191,6 +193,8 @@ internal fun tlsStatusFor(response: HttpResponseEntity?): TlsStatus {
 }
 
 /** The bar/label tone for a certificate's remaining life: neutral, amber or red. */
+@Composable
+@ReadOnlyComposable
 internal fun validityTone(validity: Validity?, expired: Boolean): Color = when {
     expired || validity?.expired == true -> NetstatColors.Error
     validity != null && validity.daysRemaining <= EXPIRING_SOON_DAYS -> NetstatColors.WarningBar
@@ -201,6 +205,8 @@ internal fun validityTone(validity: Validity?, expired: Boolean): Color = when {
  * Text tone that goes with [validityTone]: the design tints the end date and the remaining-days
  * figure amber [NetstatColors.Warning] / red, one step darker than the bar's [NetstatColors.WarningBar].
  */
+@Composable
+@ReadOnlyComposable
 internal fun validityTextTone(validity: Validity?, expired: Boolean): Color = when {
     expired || validity?.expired == true -> NetstatColors.Error
     validity != null && validity.daysRemaining <= EXPIRING_SOON_DAYS -> NetstatColors.Warning
@@ -231,13 +237,6 @@ internal fun daysLeftLabel(validity: Validity?, expired: Boolean): String = when
     else -> "${validity.daysRemaining} days left"
 }
 
-/** Colors of the certificate-chain timeline: filled leaf marker, hollow rings, connector line. */
-internal object ChainDot {
-    val Leaf = NetstatColors.TextSecondary
-    val Ring = Color(0xFFA9ACB6)
-    val Line = Color(0xFFD3D2DA)
-}
-
 /**
  * One tappable row of the certificate chain (1j): a filled marker for the leaf, a hollow ring for
  * intermediates and the root, a connector line spanning the whole row, subject over role, chevron.
@@ -260,12 +259,12 @@ internal fun CertChainRow(
         ) {
             Spacer(Modifier.height(4.dp))
             if (isLeaf) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(ChainDot.Leaf))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(NetstatColors.TextSecondary))
             } else {
-                Box(Modifier.size(10.dp).border(2.dp, ChainDot.Ring, CircleShape))
+                Box(Modifier.size(10.dp).border(2.dp, NetstatColors.ChainRing, CircleShape))
             }
             if (!isLast) {
-                Spacer(Modifier.weight(1f).padding(top = 3.dp).width(2.dp).background(ChainDot.Line))
+                Spacer(Modifier.weight(1f).padding(top = 3.dp).width(2.dp).background(NetstatColors.ChainLine))
             }
         }
         Spacer(Modifier.width(12.dp))
@@ -295,7 +294,7 @@ internal fun TlsValueRow(
     weak: Boolean = false,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().padding(CardRowPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -347,27 +346,25 @@ internal fun ValidityBar(progress: Float, tone: Color, modifier: Modifier = Modi
     }
 }
 
-/** Fingerprint block: label + copy affordance over the wrapped mono digest (1L/1v). */
+/**
+ * Fingerprint block: label + copy affordance over the wrapped mono digest (1L/1v).
+ *
+ * One of the fields of a [NetstatFieldGroupCard] (4b) and not a row of a list, so it carries no
+ * padding: the card's body already insets it and spaces it from the block above.
+ */
 @Composable
 internal fun FingerprintRow(label: String, value: String, onCopy: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                label,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = NetstatColors.TextSecondary,
-                modifier = Modifier.weight(1f),
-            )
-            CopyIconButton(
-                contentDescription = "Copy $label",
-                onClick = onCopy,
-                icon = Icons.Outlined.ContentCopy,
-                iconSize = 16.dp,
-            )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier.weight(1f).padding(end = 8.dp)) {
+            Text(label, style = NetstatType.Caption.copy(color = NetstatColors.TextMuted))
+            Spacer(Modifier.height(2.dp))
+            Text(value, style = NetstatType.Value.copy(fontSize = 11.5.sp, lineHeight = 18.sp))
         }
-        Spacer(Modifier.height(4.dp))
-        Text(value, style = NetstatType.Value.copy(fontSize = 11.5.sp, lineHeight = 18.sp))
+        CopyIconButton(
+            contentDescription = "Copy $label",
+            onClick = onCopy,
+            modifier = Modifier.offset(x = CopyIconInset),
+        )
     }
 }
 
@@ -423,7 +420,7 @@ private fun FingerprintRowPreview() {
 @Composable
 private fun CertChainRowPreview() {
     NetstatTheme {
-        Column(Modifier.background(NetstatColors.Card).padding(15.dp)) {
+        Column(Modifier.background(NetstatColors.Card).padding(14.dp)) {
             CertChainRow("*.example.com", chainRole(0, 2), isLeaf = true, isLast = false, onClick = {})
             CertChainRow("R3", chainRole(1, 2), isLeaf = false, isLast = false, onClick = {})
             CertChainRow("ISRG Root X1", chainRole(2, 2), isLeaf = false, isLast = true, onClick = {})

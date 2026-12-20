@@ -29,7 +29,7 @@ class PresetNamesTest {
 
     @Test
     fun `a built-in whose name a saved preset holds is dropped`() {
-        val saved = listOf("Failures" to FilterState(hasError = true))
+        val saved = listOf("Failures" to FilterState(statusBuckets = ERROR_BUCKETS))
         val configured = listOf(
             "failures" to FilterState(statusBuckets = setOf("5xx")),
             "Slow calls" to FilterState(minDuration = 1000),
@@ -40,7 +40,7 @@ class PresetNamesTest {
 
     @Test
     fun `built-ins survive when nothing shadows them`() {
-        val configured = listOf("Failures" to FilterState(hasError = true))
+        val configured = listOf("Failures" to FilterState(statusBuckets = ERROR_BUCKETS))
         assertEquals(configured, configured.notNamedIn(emptyList()))
     }
 }

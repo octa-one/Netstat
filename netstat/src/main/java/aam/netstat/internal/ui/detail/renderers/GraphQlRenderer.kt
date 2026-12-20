@@ -3,17 +3,26 @@ package aam.netstat.internal.ui.detail.renderers
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
 import aam.netstat.internal.protocol.GraphQlParser
-import aam.netstat.internal.ui.common.CardRowDivider
+import aam.netstat.internal.ui.common.CardHeaderDivider
 import aam.netstat.internal.ui.common.CardSectionHeader
 import aam.netstat.internal.ui.common.CopyIconButton
 import aam.netstat.internal.ui.common.KeyValueRow
+import aam.netstat.internal.ui.common.NetstatDivider
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.detail.BodySearchOptions
+import aam.netstat.internal.ui.detail.BodyDocuments
+import aam.netstat.internal.ui.detail.BodyLoading
+import aam.netstat.internal.ui.detail.BodyViewState
 import aam.netstat.internal.ui.detail.CodeRow
 import aam.netstat.internal.ui.detail.CodeSurface
+import aam.netstat.internal.ui.detail.CodeSurfaceInset
 import aam.netstat.internal.ui.detail.EmptyBodyState
+import aam.netstat.internal.ui.detail.UnreadableBodyState
+import aam.netstat.internal.ui.detail.clipped
 import aam.netstat.internal.ui.detail.highlightSearch
-import aam.netstat.internal.ui.detail.searchCount
+import aam.netstat.internal.ui.detail.hitsByItem
+import aam.netstat.internal.ui.detail.hitsOnScreen
+import aam.netstat.internal.ui.detail.rememberBodyDocuments
+import aam.netstat.internal.ui.detail.rememberBodyViewState
 import aam.netstat.internal.ui.theme.CodeSyntax
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -21,8 +30,10 @@ import aam.netstat.internal.ui.theme.NetstatType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,9 +41,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,117 +77,124 @@ internal class GraphQlRenderer : BodyRenderer {
 
     @Composable
     override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
-        GraphQlBody(body = body, params = params, modifier = modifier)
+        GraphQlBody(body, rememberBodyViewState(params), rememberBodyDocuments(), modifier)
     }
+}
+
+/** The request as the view shows it. [lines] is null when there is no document in it. */
+internal class GraphQlDocument(body: ByteArray) {
+    private val request = runCatching { GraphQlParser.parseRequest("application/json", body) }.getOrNull()
+    val persisted: Boolean = request?.persisted == true
+    val lines: List<String>? = request?.document?.split('\n')?.map { it.removeSuffix("\r").clipped() }
+    val variables = request?.variables.orEmpty()
 }
 
 @Composable
 internal fun GraphQlBody(
     body: ByteArray,
-    params: RenderParams,
+    state: BodyViewState,
+    documents: BodyDocuments,
     modifier: Modifier = Modifier,
-    options: BodySearchOptions = BodySearchOptions(),
-    currentMatchIndex: Int = 0,
-    onMatchesChanged: (Int) -> Unit = {},
     bottomInset: Dp = 0.dp,
 ) {
-    val request = remember(body) {
-        runCatching { GraphQlParser.parseRequest("application/json", body) }.getOrNull()
-    }
-    val document = request?.document
-
+    LaunchedEffect(body) { documents.graphQl.load(body) { GraphQlDocument(body) } }
+    val document = documents.graphQl.value
     if (document == null) {
-        // A persisted query sends a hash instead of the document. There is genuinely nothing to
-        // render, and saying so beats an empty code surface that looks like a capture failure.
-        EmptyBodyState(
-            title = "No document sent",
-            modifier = modifier,
-            message = if (request?.persisted == true) {
-                "The client sent a persisted-query hash, so the operation text never went over the " +
-                    "wire. Raw shows the envelope that did."
-            } else {
-                "This body has no GraphQL document. Raw shows what was captured."
-            },
-        )
+        BodyLoading(modifier)
         return
     }
 
-    val lines = remember(document) { document.split('\n').map { it.removeSuffix("\r") } }
-    val variables = request.variables
-    val query = params.searchQuery
-
-    // One entry per occurrence — the counter reads hits, not matching lines. Variables are part of
-    // the view, so they are part of what search counts.
-    val matchLines = remember(lines, variables, query, options) {
-        if (query.isNullOrBlank()) {
-            emptyList()
+    val lines = document.lines
+    if (lines == null) {
+        if (document.persisted) {
+            // It sends a hash instead of the document, so there is genuinely nothing to render, and
+            // saying so beats an empty code surface that looks like a capture failure.
+            EmptyBodyState(
+                title = "No document sent",
+                modifier = modifier,
+                message = "The client sent a persisted-query hash, so the operation text never went over the " +
+                    "wire. Raw shows the envelope that did.",
+            )
         } else {
-            buildList {
-                lines.forEachIndexed { i, line -> repeat(searchCount(line, query, options)) { add(i) } }
-                variables.forEachIndexed { i, (name, value) ->
-                    repeat(searchCount("$name $value", query, options)) { add(lines.size + i) }
-                }
+            UnreadableBodyState(GRAPHQL_LABEL, modifier)
+        }
+        return
+    }
+
+    val variables = document.variables
+    val query = state.activeQuery
+    val options = state.options
+
+    val listState = rememberLazyListState()
+    // Variables are part of the view, so they are part of what search counts. The first of them comes
+    // after their header.
+    val firstVariable = lines.size + 1
+    val hits = documents.search.hitsOnScreen(document, state, listState) { rangesIn ->
+        hitsByItem(firstVariable + variables.size) { item ->
+            when {
+                item < lines.size -> rangesIn(lines[item]).size
+                item < firstVariable -> 0
+                else -> variables[item - firstVariable].let { (name, value) -> rangesIn("$name $value").size }
             }
         }
     }
-    LaunchedEffect(matchLines) { onMatchesChanged(matchLines.size) }
-
-    val currentLine = matchLines.getOrNull(currentMatchIndex)
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentMatchIndex, matchLines) { currentLine?.let { listState.animateScrollToItem(it) } }
+    val currentItem = hits?.items?.getOrNull(state.currentMatchIndex)
 
     val copy = rememberCopyAction()
 
-    CodeSurface(modifier) {
+    val styles = gqlStyles()
+
+    CodeSurface(modifier, scrolls = true) {
         SelectionContainer {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(bottom = bottomInset),
+                contentPadding = PaddingValues(top = CodeSurfaceInset, bottom = CodeSurfaceInset + bottomInset),
                 modifier = Modifier
                     .fillMaxSize()
-                    .run { if (params.lineBreak) this else horizontalScroll(rememberScrollState()) },
+                    .run { if (state.wrapLines) this else horizontalScroll(rememberScrollState()) },
             ) {
                 itemsIndexed(lines) { index, line ->
-                    val annotated = remember(line, query, options) {
-                        highlightSearch(highlightGraphQl(line), query, options)
+                    val annotated = remember(line, query, options, styles) {
+                        highlightSearch(highlightGraphQl(line, styles), query, options, styles.search)
                     }
                     CodeRow(
                         gutter = "${index + 1}",
-                        modifier = if (index == currentLine) {
+                        modifier = if (index == currentItem) {
                             Modifier.background(NetstatColors.CurrentMatchRow)
                         } else {
                             Modifier
                         },
                     ) {
-                        Text(text = annotated, style = NetstatType.Code, softWrap = params.lineBreak)
+                        Text(text = annotated, style = NetstatType.Code, softWrap = state.wrapLines)
                     }
                 }
 
                 if (variables.isNotEmpty()) {
                     item {
-                        CardRowDivider()
+                        // The query ends as far from the rule as it starts from the one above it.
+                        Spacer(Modifier.height(CodeSurfaceInset))
+                        // Above a header, not between rows: the query ends here and a new section
+                        // starts, so the rule runs edge to edge.
+                        CardHeaderDivider()
                         CardSectionHeader(
                             title = "Variables",
                             count = variables.size,
-                            trailing = {
+                            action = {
                                 CopyIconButton(
                                     contentDescription = "Copy variables",
                                     onClick = {
-                                        copy(
-                                            variables.joinToString("\n") { (n, v) -> "$n: $v" },
-                                            "Variables copied",
-                                        )
+                                        copy(variables.joinToString("\n") { (n, v) -> "$n: $v" })
                                     },
                                 )
                             },
                         )
                     }
                     itemsIndexed(variables) { index, (name, value) ->
-                        CardRowDivider()
+                        if (index == 0) CardHeaderDivider() else NetstatDivider()
                         KeyValueRow(
                             name = name,
-                            value = value,
-                            modifier = if (lines.size + index == currentLine) {
+                            value = value.clipped(),
+                            modifier = if (firstVariable + index == currentItem) {
                                 Modifier.fillMaxWidth().background(NetstatColors.CurrentMatchRow)
                             } else {
                                 Modifier
@@ -195,44 +216,66 @@ private val GQL_TYPE = Regex(":\\s*(\\[?[_A-Za-z][_0-9A-Za-z]*!?]?!?)")
 private val GQL_STRING = Regex("\"\"\".*?\"\"\"|\"[^\"]*\"")
 private val GQL_OPERATION = Regex("\\b(query|mutation|subscription|fragment)\\s+([_A-Za-z][_0-9A-Za-z]*)")
 
-private val PunctStyle = SpanStyle(color = CodeSyntax.Punct)
-private val FieldStyle = SpanStyle(color = CodeSyntax.StringVal)
-private val TypeStyle = SpanStyle(color = CodeSyntax.Key)
-private val VariableStyle = SpanStyle(color = CodeSyntax.Number)
-private val KeywordStyle = SpanStyle(color = CodeSyntax.Bool)
-private val NameStyle = SpanStyle(color = NetstatColors.TextPrimary, fontWeight = FontWeight.Bold)
+/**
+ * The line styles, compared by value and not made at class-init time — a top-level
+ * [SpanStyle] would freeze in whichever theme happened to load first.
+ */
+@Immutable
+private data class GqlStyles(
+    val punct: SpanStyle,
+    val field: SpanStyle,
+    val type: SpanStyle,
+    val variable: SpanStyle,
+    val keyword: SpanStyle,
+    val name: SpanStyle,
+    val comment: SpanStyle,
+    val search: Color,
+)
+
+@Composable
+@ReadOnlyComposable
+private fun gqlStyles(): GqlStyles = GqlStyles(
+    punct = SpanStyle(color = CodeSyntax.Punct),
+    field = SpanStyle(color = CodeSyntax.StringVal),
+    type = SpanStyle(color = CodeSyntax.Key),
+    variable = SpanStyle(color = CodeSyntax.Number),
+    keyword = SpanStyle(color = CodeSyntax.Bool),
+    name = SpanStyle(color = NetstatColors.TextPrimary, fontWeight = FontWeight.Bold),
+    comment = SpanStyle(color = NetstatColors.TextFaint),
+    search = NetstatColors.SearchHighlight,
+)
 
 /**
  * Colours one line of a GraphQL document (design 3g's palette). Passes run broad to specific and
  * later ones win: every identifier starts out a field, then argument types, variables, keywords and
  * finally the operation name take their spans back.
  */
-private fun highlightGraphQl(line: String): AnnotatedString = buildAnnotatedString {
+private fun highlightGraphQl(line: String, s: GqlStyles): AnnotatedString = buildAnnotatedString {
     append(line)
     if (line.isEmpty()) return@buildAnnotatedString
     val comment = line.indexOf('#')
     if (comment == 0) {
-        addStyle(SpanStyle(color = NetstatColors.TextFaint), 0, line.length)
+        addStyle(s.comment, 0, line.length)
         return@buildAnnotatedString
     }
-    GQL_PUNCT.findAll(line).forEach { addStyle(PunctStyle, it.range.first, it.range.last + 1) }
+    GQL_PUNCT.findAll(line).forEach { addStyle(s.punct, it.range.first, it.range.last + 1) }
     GQL_IDENT.findAll(line).forEach {
-        if (it.value !in GQL_KEYWORDS) addStyle(FieldStyle, it.range.first, it.range.last + 1)
+        if (it.value !in GQL_KEYWORDS) addStyle(s.field, it.range.first, it.range.last + 1)
     }
     GQL_TYPE.findAll(line).forEach {
         val type = it.groups[1] ?: return@forEach
-        addStyle(TypeStyle, type.range.first, type.range.last + 1)
+        addStyle(s.type, type.range.first, type.range.last + 1)
     }
-    GQL_VARIABLE.findAll(line).forEach { addStyle(VariableStyle, it.range.first, it.range.last + 1) }
-    GQL_STRING.findAll(line).forEach { addStyle(FieldStyle, it.range.first, it.range.last + 1) }
+    GQL_VARIABLE.findAll(line).forEach { addStyle(s.variable, it.range.first, it.range.last + 1) }
+    GQL_STRING.findAll(line).forEach { addStyle(s.field, it.range.first, it.range.last + 1) }
     GQL_IDENT.findAll(line).forEach {
-        if (it.value in GQL_KEYWORDS) addStyle(KeywordStyle, it.range.first, it.range.last + 1)
+        if (it.value in GQL_KEYWORDS) addStyle(s.keyword, it.range.first, it.range.last + 1)
     }
     GQL_OPERATION.findAll(line).forEach {
         val name = it.groups[2] ?: return@forEach
-        addStyle(NameStyle, name.range.first, name.range.last + 1)
+        addStyle(s.name, name.range.first, name.range.last + 1)
     }
-    if (comment > 0) addStyle(SpanStyle(color = NetstatColors.TextFaint), comment, line.length)
+    if (comment > 0) addStyle(s.comment, comment, line.length)
 }
 
 // --- Previews ---
@@ -246,6 +289,6 @@ private fun GraphQlRendererPreview() {
          "variables":{"page":1,"limit":20,"includeDrafts":false}}
     """.trimIndent()
     NetstatTheme {
-        GraphQlBody(body = body.toByteArray(), params = RenderParams())
+        GraphQlBody(body.toByteArray(), rememberBodyViewState(), rememberBodyDocuments())
     }
 }

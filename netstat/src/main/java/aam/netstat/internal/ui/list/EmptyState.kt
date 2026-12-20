@@ -37,18 +37,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** A pasted body can be the query; the message only has to say which one it was. */
+private const val MAX_QUERY_SHOWN = 80
+
 private const val SETUP_SNIPPET_TEXT =
     "Netstat.init(this) {\n" +
-        "    redactHeaders(\"Authorization\")\n" +
-        "    retention(ONE_DAY)\n" +
+        "    redactHeaders = setOf(\"Authorization\")\n" +
+        "    retentionPeriod = RetentionPeriod.ONE_DAY\n" +
         "}\n" +
-        "// then, in your OkHttp setup\n" +
-        ".addInterceptor(NetstatOkHttp.interceptor())"
+        "// then, for your OkHttp client\n" +
+        "val builder = OkHttpClient.Builder()\n" +
+        "NetstatOkHttp.configure(builder)"
 
 /** Empty state / setup guide shown when no transactions have been captured (design 1i). */
 @Composable
@@ -81,9 +86,9 @@ internal fun NetstatEmptyState(modifier: Modifier = Modifier) {
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Transactions appear here as your app makes requests. Add the interceptor to start capturing.",
+                    "Transactions appear here as your app makes requests. Connect Netstat to your HTTP client to start capturing.",
                     style = NetstatType.Hint.copy(color = NetstatColors.TextTertiary, lineHeight = 21.sp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(max = 250.dp),
                 )
             }
@@ -111,6 +116,11 @@ internal fun NetstatEmptyState(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The "Get started" snippet (1i). Drawn as an editor pane and therefore dark in both themes — it is
+ * a picture of the host app's IDE, not a surface of this one, so its colours are literal on purpose
+ * and must not be moved into the palette.
+ */
 @Composable
 private fun SetupSnippet() {
     val ident = Color(0xFF82AAFF)
@@ -136,7 +146,7 @@ private fun SetupSnippet() {
             Text("Get started", fontSize = 12.sp, color = Color(0xFFC9D1E0), modifier = Modifier.weight(1f))
             CopyIconButton(
                 contentDescription = "Copy snippet",
-                onClick = { copy(SETUP_SNIPPET_TEXT, "Snippet copied") },
+                onClick = { copy(SETUP_SNIPPET_TEXT) },
                 tint = Color(0xFF8A90A0),
                 iconSize = 17.dp,
             )
@@ -148,21 +158,27 @@ private fun SetupSnippet() {
             withStyle(SpanStyle(color = ident)) { append("init") }
             withStyle(SpanStyle(color = base)) { append("(this) {\n    ") }
             withStyle(SpanStyle(color = ident)) { append("redactHeaders") }
+            withStyle(SpanStyle(color = base)) { append(" = ") }
+            withStyle(SpanStyle(color = ident)) { append("setOf") }
             withStyle(SpanStyle(color = base)) { append("(") }
             withStyle(SpanStyle(color = str)) { append("\"Authorization\"") }
             withStyle(SpanStyle(color = base)) { append(")\n    ") }
-            withStyle(SpanStyle(color = ident)) { append("retention") }
-            withStyle(SpanStyle(color = base)) { append("(") }
-            withStyle(SpanStyle(color = enum)) { append("ONE_DAY") }
-            withStyle(SpanStyle(color = base)) { append(")\n}\n") }
-            withStyle(SpanStyle(color = comment)) { append("// then, in your OkHttp setup\n") }
+            withStyle(SpanStyle(color = ident)) { append("retentionPeriod") }
+            withStyle(SpanStyle(color = base)) { append(" = ") }
+            withStyle(SpanStyle(color = ident)) { append("RetentionPeriod") }
             withStyle(SpanStyle(color = base)) { append(".") }
-            withStyle(SpanStyle(color = ident)) { append("addInterceptor") }
-            withStyle(SpanStyle(color = base)) { append("(") }
+            withStyle(SpanStyle(color = enum)) { append("ONE_DAY") }
+            withStyle(SpanStyle(color = base)) { append("\n}\n") }
+            withStyle(SpanStyle(color = comment)) { append("// then, for your OkHttp client\n") }
+            withStyle(SpanStyle(color = base)) { append("val builder = ") }
+            withStyle(SpanStyle(color = ident)) { append("OkHttpClient") }
+            withStyle(SpanStyle(color = base)) { append(".") }
+            withStyle(SpanStyle(color = ident)) { append("Builder") }
+            withStyle(SpanStyle(color = base)) { append("()\n") }
             withStyle(SpanStyle(color = ident)) { append("NetstatOkHttp") }
             withStyle(SpanStyle(color = base)) { append(".") }
-            withStyle(SpanStyle(color = ident)) { append("interceptor") }
-            withStyle(SpanStyle(color = base)) { append("())") }
+            withStyle(SpanStyle(color = ident)) { append("configure") }
+            withStyle(SpanStyle(color = base)) { append("(builder)") }
         }
         Text(
             code,
@@ -188,31 +204,37 @@ internal fun NetstatNoResults(
     modifier: Modifier = Modifier,
     /** Bodies that were never indexed because of their size — see `maxSearchableBodySize`. */
     omittedBodies: Int = 0,
+    /** Unmutes everything, keeping the search — the one filter a search still honours. */
+    onShowMuted: () -> Unit = {},
 ) {
     val searching = !query.isNullOrBlank()
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (searching) {
             NetstatEmptyHint(
                 icon = Icons.Default.Search,
-                title = "No matches for “$query”",
+                title = "No matches for “${if (query.length > MAX_QUERY_SHOWN) query.take(MAX_QUERY_SHOWN) + "…" else query}”",
                 // A large body is searched from its own screen, not from here — so "no matches"
                 // has to say what was outside the search rather than implying it looked everywhere.
                 body = buildString {
-                    append("Search covers URLs, headers and bodies small enough to be worth ")
-                    append("searching. ")
+                    append("Search covers URLs, headers, bodies and messages small enough to be ")
+                    append("worth searching. ")
                     if (omittedBodies > 0) {
                         append(
-                            if (omittedBodies == 1) "1 body was too large" else "$omittedBodies bodies were too large",
+                            if (omittedBodies == 1) "1 body or message was too large" else "$omittedBodies bodies or messages were too large",
                         )
                         append(" — open one and search inside it. ")
                     }
-                    append("Otherwise try a shorter term or clear the active filters.")
+                    // A search replaces every filter but the mutes, so they are the only ones worth
+                    // naming here — and the likeliest reason a search for something on screen a
+                    // moment ago comes back empty.
+                    if (filterState.hasMutes()) {
+                        append("Muted connections and messages are left out of search too.")
+                    } else {
+                        append("Otherwise try a shorter term.")
+                    }
                 },
-                ctaLabel = if (filterState.copy(searchQuery = null).isDefault()) "Clear search" else "Clear filters",
-                onCta = {
-                    onClearSearch()
-                    if (!filterState.copy(searchQuery = null).isDefault()) onClearFilters()
-                },
+                ctaLabel = if (filterState.hasMutes()) "Show muted" else "Clear search",
+                onCta = if (filterState.hasMutes()) onShowMuted else onClearSearch,
             )
         } else {
             NetstatEmptyHint(
@@ -228,11 +250,10 @@ internal fun NetstatNoResults(
 
 /** "No DELETE call returned a 5xx in this session. Remove a filter to widen the results." (2w) */
 private fun noFilterMatchExplanation(filter: FilterState): String {
-    val subject = filter.method?.let { "No $it call" } ?: "No call"
+    val subject = if (filter.methods.isEmpty()) "No call" else "No ${filter.methods.sorted().joinToString(" or ")} call"
     val outcome = when {
         filter.statusBuckets.isNotEmpty() -> " returned a ${filter.statusBuckets.sorted().joinToString(" or ")}"
         filter.statusCodeRange != null -> " returned ${filter.statusCodeRange.first}–${filter.statusCodeRange.last}"
-        filter.hasError == true -> " failed"
         else -> " matches these filters"
     }
     val scope = filter.host?.let { " on $it" }.orEmpty()
@@ -266,7 +287,7 @@ private fun NetstatNoFilterMatchesPreview() {
     NetstatTheme {
         NetstatNoResults(
             query = null,
-            filterState = FilterState(method = "DELETE", statusBuckets = setOf("5xx")),
+            filterState = FilterState(methods = setOf("DELETE"), statusBuckets = setOf("5xx")),
             onClearSearch = {},
             onClearFilters = {},
         )

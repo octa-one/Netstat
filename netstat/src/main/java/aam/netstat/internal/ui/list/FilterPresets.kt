@@ -8,7 +8,14 @@ import androidx.core.content.edit
 
 @JsonClass(generateAdapter = true)
 internal data class FilterStateJson(
+    /** The four that held one value before they became sets: read, never written. */
     val method: String? = null,
+    val contentType: String? = null,
+    val kind: String? = null,
+    val operationName: String? = null,
+    /** "Only errors", now said by [statusBuckets]: read, never written. */
+    val hasError: Boolean? = null,
+    val methods: List<String>? = null,
     val statusFirst: Int? = null,
     val statusLast: Int? = null,
     val statusBuckets: List<String>? = null,
@@ -20,21 +27,24 @@ internal data class FilterStateJson(
     val pathContains: String? = null,
     val includeTags: List<String>? = null,
     val excludeTags: List<String>? = null,
-    val contentType: String? = null,
-    val hasError: Boolean? = null,
-    /** Application protocol (3c/3j). The connection scope is deliberately not saved: a preset
+    val contentTypes: List<String>? = null,
+    /** Protocols (3c). The connection scope is deliberately not saved: a preset
      *  outlives the capture, and last session's transaction id points at nothing. */
-    val kind: String? = null,
-    val operationName: String? = null,
+    val kinds: List<String>? = null,
+    val operationNames: List<String>? = null,
+    /** Nullable like the rest, so a preset saved before mutes existed reads back with none. */
+    val mutedConnections: List<String>? = null,
+    val mutedMessages: List<String>? = null,
+    val mutedNames: List<String>? = null,
 )
 
 private val filterAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
     NetstatJson.moshi.adapter(FilterStateJson::class.java)
 }
 
-private fun FilterState.toJson(): String {
+internal fun FilterState.toJson(): String {
     val json = FilterStateJson(
-        method = method,
+        methods = methods.takeIf { it.isNotEmpty() }?.toList(),
         statusFirst = statusCodeRange?.first,
         statusLast = statusCodeRange?.last,
         statusBuckets = statusBuckets.takeIf { it.isNotEmpty() }?.toList(),
@@ -46,18 +56,20 @@ private fun FilterState.toJson(): String {
         pathContains = pathContains,
         includeTags = includeTags.takeIf { it.isNotEmpty() }?.toList(),
         excludeTags = excludeTags.takeIf { it.isNotEmpty() }?.toList(),
-        contentType = contentType,
-        hasError = hasError,
-        kind = kind,
-        operationName = operationName,
+        contentTypes = contentTypes.takeIf { it.isNotEmpty() }?.toList(),
+        kinds = kinds.takeIf { it.isNotEmpty() }?.toList(),
+        operationNames = operationNames.takeIf { it.isNotEmpty() }?.toList(),
+        mutedConnections = mutedConnections.takeIf { it.isNotEmpty() }?.toList(),
+        mutedMessages = mutedMessages.takeIf { it.isNotEmpty() }?.toList(),
+        mutedNames = mutedNames.takeIf { it.isNotEmpty() }?.toList(),
     )
     return filterAdapter.toJson(json)
 }
 
-private fun filterFromJson(str: String): FilterState {
+internal fun filterFromJson(str: String): FilterState {
     val json = filterAdapter.fromJson(str) ?: return FilterState()
-    return FilterState(
-        method = json.method,
+    val filter = FilterState(
+        methods = json.methods?.toSet() ?: setOfNotNull(json.method),
         statusCodeRange = if (json.statusFirst != null && json.statusLast != null)
             json.statusFirst..json.statusLast else null,
         statusBuckets = json.statusBuckets?.toSet() ?: emptySet(),
@@ -69,11 +81,14 @@ private fun filterFromJson(str: String): FilterState {
         pathContains = json.pathContains,
         includeTags = json.includeTags?.toSet() ?: emptySet(),
         excludeTags = json.excludeTags?.toSet() ?: emptySet(),
-        contentType = json.contentType,
-        hasError = json.hasError,
-        kind = json.kind,
-        operationName = json.operationName,
+        contentTypes = json.contentTypes?.toSet() ?: setOfNotNull(json.contentType),
+        kinds = json.kinds?.toSet() ?: setOfNotNull(json.kind),
+        operationNames = json.operationNames?.toSet() ?: setOfNotNull(json.operationName),
+        mutedConnections = json.mutedConnections?.toSet() ?: emptySet(),
+        mutedMessages = json.mutedMessages?.toSet() ?: emptySet(),
+        mutedNames = json.mutedNames?.toSet() ?: emptySet(),
     )
+    return json.hasError?.let(filter::narrowedToErrors) ?: filter
 }
 
 /**

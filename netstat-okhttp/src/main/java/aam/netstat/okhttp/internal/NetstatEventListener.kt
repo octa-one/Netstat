@@ -1,5 +1,6 @@
 package aam.netstat.okhttp.internal
 
+import aam.netstat.internal.NetstatRuntime
 import aam.netstat.internal.data.PhaseTimingResult
 import aam.netstat.internal.data.db.ConnectionPhase
 import okhttp3.Call
@@ -14,8 +15,10 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Correlates an OkHttp [Call] with its live [NetstatEventListener] so the interceptors — which
  * see the [Call] via `chain.call()` — can read the captured timing after `chain.proceed()`.
- * The listener registers itself on creation and removes itself on `callEnd`/`callFailed`, so the
- * map never leaks even for skipped or paused calls.
+ * The listener registers itself when the call starts, not when it is created: a call that is never
+ * executed would stay here for good. It leaves at `callEnd`/`callFailed`, or when
+ * [NetstatErrorInterceptor] is done with it, whichever is first — a response body the app never
+ * closes never ends its call.
  */
 internal object CallTimingRegistry {
     private val listeners = ConcurrentHashMap<Call, NetstatEventListener>()
@@ -27,6 +30,12 @@ internal object CallTimingRegistry {
     /** Read the current timing for [call] without removing it (removal is the listener's job). */
     fun peek(call: Call): PhaseTimingResult? = listeners[call]?.snapshot()
 
+    /**
+     * The listener itself, for a caller that needs its timing after the call has ended: a body read
+     * after `execute()` returns ends the call inside that read, and [peek] then finds nothing.
+     */
+    fun get(call: Call): NetstatEventListener? = listeners[call]
+
     fun remove(call: Call) {
         listeners.remove(call)
     }
@@ -36,22 +45,35 @@ internal object CallTimingRegistry {
  * Records connection-phase timestamps for a single call. Installed via
  * [okhttp3.OkHttpClient.Builder.eventListenerFactory] by `configureOkHttp`; the
  * `okhttpInterceptor()`-only path has no event listener and therefore no per-phase timing
- * (documented behavior). All callbacks for one call run on the same thread, so plain fields
- * (no synchronization) are sufficient; [snapshot] is read from an interceptor on that same thread.
+ * (documented behavior). Callbacks for one call arrive in order, but [snapshot] can be read from
+ * another thread once the body has been handed to the app, so the fields are volatile.
  */
 internal class NetstatEventListener private constructor() : EventListener() {
 
-    private var dnsStart = 0L
-    private var dnsEnd = 0L
-    private var connectStart = 0L
-    private var secureStart = 0L
-    private var secureEnd = 0L
-    private var connectEnd = 0L
-    private var reqHeadersStart = 0L
-    private var respHeadersStart = 0L
-    private var respBodyStart = 0L
-    private var respBodyEnd = 0L
-    private var lastPhase: ConnectionPhase? = null
+    @Volatile private var dnsStart = 0L
+    @Volatile private var dnsEnd = 0L
+    @Volatile private var connectStart = 0L
+    @Volatile private var secureStart = 0L
+    @Volatile private var secureEnd = 0L
+    @Volatile private var connectEnd = 0L
+    @Volatile private var reqHeadersStart = 0L
+    @Volatile private var respHeadersStart = 0L
+    @Volatile private var respBodyStart = 0L
+    @Volatile private var respBodyEnd = 0L
+    @Volatile private var lastPhase: ConnectionPhase? = null
+
+    /** The tags of the thread that started the call; an enqueued one runs on another. */
+    @Volatile var callerTags: List<String> = emptyList()
+        private set
+
+    override fun callStart(call: Call) {
+        // Runs inside the app's execute() or enqueue(), on its thread.
+        callerTags = NetstatRuntime.currentTags()
+        CallTimingRegistry.register(call, this)
+    }
+
+    /** [System.nanoTime] at the last byte of the response body; 0 until it has been read. */
+    val responseBodyEndNanos: Long get() = respBodyEnd
 
     override fun dnsStart(call: Call, domainName: String) {
         dnsStart = System.nanoTime(); lastPhase = ConnectionPhase.DNS
@@ -119,7 +141,6 @@ internal class NetstatEventListener private constructor() : EventListener() {
         if (startNs != 0L && endNs != 0L && endNs >= startNs) (endNs - startNs) / 1_000_000L else null
 
     object Factory : EventListener.Factory {
-        override fun create(call: Call): EventListener =
-            NetstatEventListener().also { CallTimingRegistry.register(call, it) }
+        override fun create(call: Call): EventListener = NetstatEventListener()
     }
 }

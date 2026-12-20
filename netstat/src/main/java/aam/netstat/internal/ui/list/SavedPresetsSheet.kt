@@ -1,24 +1,29 @@
 package aam.netstat.internal.ui.list
 
+import aam.netstat.internal.ui.common.CardActionPadding
 import aam.netstat.internal.ui.common.CopyIconButton
-import aam.netstat.internal.ui.common.CountChip
-import aam.netstat.internal.ui.common.KeyBadge
+import aam.netstat.internal.ui.common.NetstatScreenSection
 import aam.netstat.internal.ui.common.NetstatSheet
 import aam.netstat.internal.ui.common.NetstatSnackbar
 import aam.netstat.internal.ui.common.NetstatSnackbarHost
+import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.rememberNetstatSnackbarState
+import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.theme.MonoFamily
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
 import aam.netstat.internal.ui.theme.NetstatType
 import aam.netstat.internal.ui.theme.RolePalette
+import aam.netstat.internal.ui.theme.onFill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -94,7 +98,7 @@ internal fun SavedPresetsSheet(
     // snackbar: deleting a second preset replaces both, so Undo can never resurrect the first.
     var pendingUndo by remember { mutableStateOf<SavedPreset?>(null) }
 
-    // Once the snackbar is gone (2.5s auto-dismiss, or the Undo was taken) the delete is final.
+    // Once the snackbar is gone (timed out, swiped away, or the Undo was taken) the delete is final.
     LaunchedEffect(snackbar.current) {
         if (snackbar.current == null) pendingUndo = null
     }
@@ -122,17 +126,15 @@ internal fun SavedPresetsSheet(
         },
     ) {
         Box(Modifier.fillMaxWidth()) {
+            val scroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .scrollEdge(scroll)
+                    .verticalScroll(scroll)
                     .padding(start = 20.dp, end = 20.dp, bottom = 22.dp),
             ) {
-                Text(
-                    "Saved presets".uppercase(),
-                    style = NetstatType.SectionLabel.copy(letterSpacing = 0.9.sp),
-                    modifier = Modifier.padding(bottom = 11.dp),
-                )
+                NetstatScreenSection("Saved presets", count = presets.size.takeIf { it > 0 }) {}
                 presets.forEach { (name, filter) ->
                     PresetRow(
                         name = name,
@@ -159,7 +161,7 @@ internal fun SavedPresetsSheet(
                 if (builtIns.isNotEmpty()) {
                     Text(
                         "From this app".uppercase(),
-                        style = NetstatType.SectionLabel.copy(letterSpacing = 0.9.sp),
+                        style = NetstatType.SectionLabel,
                         modifier = Modifier.padding(top = 22.dp, bottom = 11.dp),
                     )
                     builtIns.forEach { (name, filter) ->
@@ -216,10 +218,9 @@ private fun PresetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(NetstatShapes.Card)
-            .background(if (active) NetstatColors.AccentContainer else NetstatColors.Card)
+            .netstatCardSurface(if (active) NetstatColors.AccentContainer else NetstatColors.Card)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(CardActionPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -231,18 +232,14 @@ private fun PresetRow(
             modifier = Modifier.size(19.dp),
         )
         Column(Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // The badge goes under a name it does not fit beside, rather than cutting it.
+            FlowRow(
+                itemVerticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    name,
-                    style = NetstatType.CardTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (builtIn) KeyBadge("built-in", tone = RolePalette.Muted)
+                Text(name, style = NetstatType.CardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (builtIn) Pill("built-in", RolePalette.Muted)
             }
             Text(
                 filter.describe(),
@@ -252,7 +249,7 @@ private fun PresetRow(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        count?.let { CountChip(it.toString()) }
+        count?.let { Pill(it.toString()) }
         // Both actions sit at 34dp rather than the shared 40dp default: three affordances plus the
         // count chip on one row would otherwise squeeze the name past legibility on a small screen.
         CopyIconButton(
@@ -293,7 +290,7 @@ private fun SavePresetCta(onClick: () -> Unit) {
             }
             .clip(NetstatShapes.Card)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(CardActionPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
@@ -334,7 +331,7 @@ internal fun PresetNameDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
-                .background(NetstatColors.Screen)
+                .background(NetstatColors.SurfaceHigh)
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -404,12 +401,18 @@ internal fun PresetNameDialog(
                     modifier = Modifier
                         .height(44.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(if (canSave) NetstatColors.Accent else NetstatColors.Outline)
+                        .background(if (canSave) NetstatColors.AccentFill else NetstatColors.Outline)
                         .clickable(enabled = canSave) { onConfirm(name) }
                         .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Save", style = NetstatType.ScreenTitle.copy(fontSize = 14.sp, color = Color.White))
+                    Text(
+                        "Save",
+                        style = NetstatType.ScreenTitle.copy(
+                            fontSize = 14.sp,
+                            color = if (canSave) NetstatColors.OnAccentFill else onFill(NetstatColors.Outline),
+                        ),
+                    )
                 }
             }
         }
@@ -431,10 +434,10 @@ private fun SavedPresetsPreview() {
             Modifier.background(NetstatColors.Screen).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Saved presets".uppercase(), style = NetstatType.SectionLabel.copy(letterSpacing = 0.9.sp))
+            Text("Saved presets".uppercase(), style = NetstatType.SectionLabel)
             PresetRow(
                 name = "Checkout debugging",
-                filter = FilterState(method = "POST", statusBuckets = setOf("4xx", "5xx"), includeTags = setOf("checkout")),
+                filter = FilterState(methods = setOf("POST"), statusBuckets = setOf("4xx", "5xx"), includeTags = setOf("checkout")),
                 active = true,
                 countFor = { 19 },
                 onClick = {},
@@ -451,13 +454,13 @@ private fun SavedPresetsPreview() {
             SavePresetCta(onClick = {})
             Text(
                 "From this app".uppercase(),
-                style = NetstatType.SectionLabel.copy(letterSpacing = 0.9.sp),
+                style = NetstatType.SectionLabel,
                 modifier = Modifier.padding(top = 14.dp),
             )
             // No trash: this one came from NetstatConfig, and the row has to show that.
             PresetRow(
                 name = "Checkout errors",
-                filter = FilterState(method = "POST", statusBuckets = setOf("5xx"), pathContains = "/checkout"),
+                filter = FilterState(methods = setOf("POST"), statusBuckets = setOf("5xx"), pathContains = "/checkout"),
                 active = false,
                 countFor = { 3 },
                 onClick = {},
@@ -477,10 +480,10 @@ private fun SavedPresetsUndoPreview() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Saved presets".uppercase(), style = NetstatType.SectionLabel.copy(letterSpacing = 0.9.sp))
+                Text("Saved presets".uppercase(), style = NetstatType.SectionLabel)
                 PresetRow(
                     name = "Checkout debugging",
-                    filter = FilterState(method = "POST", statusBuckets = setOf("4xx", "5xx")),
+                    filter = FilterState(methods = setOf("POST"), statusBuckets = setOf("4xx", "5xx")),
                     active = false,
                     countFor = { 19 },
                     onClick = {},

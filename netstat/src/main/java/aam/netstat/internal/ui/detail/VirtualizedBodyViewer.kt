@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -48,12 +49,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import okio.buffer
-import okio.source
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import okio.buffer
+import okio.source
 
 /** Cap a wrapped row's decode; wrap rows are already ~viewport width so this rarely bites. */
 private const val MAX_LINE_CHARS = 5_000
@@ -252,16 +253,17 @@ internal fun VirtualizedBodyViewer(
 ) {
     val currentMatchIndex = state.currentMatchIndex
 
-    // #FBFBFE code surface with a 1px top divider and 10dp vertical padding (design 1e/1f).
-    Column(modifier = modifier.fillMaxSize().background(NetstatColors.Screen)) {
+    // The code surface with a 1px top divider and 10dp vertical padding (design 1e/1f).
+    Column(modifier = modifier.fillMaxSize().background(NetstatColors.CodeSurface)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.Divider))
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
             // Monospace advance: measure a run and divide (fixed-width font).
-            val charWidthPx = remember(measurer) {
-                (measurer.measure("0".repeat(50), NetstatType.Code).size.width / 50f).coerceAtLeast(1f)
+            val codeStyle = NetstatType.Code
+            val charWidthPx = remember(measurer, codeStyle) {
+                (measurer.measure("0".repeat(50), codeStyle).size.width / 50f).coerceAtLeast(1f)
             }
             val gutterPx = with(density) { CodeGutterWidth.roundToPx() + CodeGutterGap.roundToPx() }
             val contentWidthPx = (constraints.maxWidth - gutterPx).coerceAtLeast(1).toFloat()
@@ -290,7 +292,7 @@ internal fun VirtualizedBodyViewer(
             LaunchedEffect(matchState) { state.reportMatches(matchState.total) }
 
             val lazyListState = rememberLazyListState()
-            val contentPadding = PaddingValues(top = 10.dp, bottom = 10.dp + bottomInset)
+            val contentPadding = PaddingValues(top = CodeSurfaceInset, bottom = CodeSurfaceInset + bottomInset)
 
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -333,7 +335,7 @@ private fun LineCountFooter(index: WrapIndex, lazyListState: LazyListState, modi
         style = NetstatType.Caption.copy(fontSize = 11.5.sp, fontStyle = FontStyle.Italic),
         modifier = modifier
             .fillMaxWidth()
-            .background(NetstatColors.Screen)
+            .background(NetstatColors.CodeSurface)
             .padding(start = CodeGutterWidth + CodeGutterGap, top = 6.dp, bottom = 8.dp, end = 14.dp),
     )
 }
@@ -349,6 +351,8 @@ private fun WrapBody(
     lazyListState: LazyListState,
     contentPadding: PaddingValues,
 ) {
+    // The rows build their spans inside `remember`, which cannot reach the palette from there.
+    val hitTint = NetstatColors.SearchHighlight
     LaunchedEffect(currentMatchIndex, matchState) {
         matchState.rowOf(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
     }
@@ -362,8 +366,8 @@ private fun WrapBody(
             items(count = index.rowCount, contentType = { "row" }) { i ->
                 val content = remember(index, i) { readRow(file, index, i) }
                 val rowMatches = matchState.indicesIn(i)
-                val annotated = remember(content.text, rowMatches, matchState) {
-                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches)
+                val annotated = remember(content.text, rowMatches, matchState, hitTint) {
+                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches, hitTint)
                 }
                 RowFrame(
                     gutter = if (index.isFirstOfLine(i)) index.lineNumber(i).toString() else "",
@@ -396,6 +400,8 @@ private fun SlicedBody(
     charWidthPx: Float,
     contentWidthPx: Float,
 ) {
+    // The rows build their spans inside `remember`, which cannot reach the palette from there.
+    val hitTint = NetstatColors.SearchHighlight
     // Saveable like the vertical LazyListState beside it: panning right and rotating should not
     // send the reader back to column 0 of a 4,000-column line.
     var offsetX by rememberSaveable(index) { mutableFloatStateOf(0f) }
@@ -439,8 +445,8 @@ private fun SlicedBody(
                 readSlice(file, index.start(i), index.end(i), firstCol, visibleCols, index.singleByte)
             }
             val rowMatches = matchState.indicesIn(i)
-            val annotated = remember(slice.text, slice.startByte, rowMatches, matchState) {
-                buildHighlight(slice.bytes, slice.text, slice.startByte, matchState, rowMatches)
+            val annotated = remember(slice.text, slice.startByte, rowMatches, matchState, hitTint) {
+                buildHighlight(slice.bytes, slice.text, slice.startByte, matchState, rowMatches, hitTint)
             }
             RowFrame(
                 gutter = index.lineNumber(i).toString(), // rows == lines here
@@ -475,6 +481,8 @@ private fun FullLineBody(
     lazyListState: LazyListState,
     contentPadding: PaddingValues,
 ) {
+    // The rows build their spans inside `remember`, which cannot reach the palette from there.
+    val hitTint = NetstatColors.SearchHighlight
     LaunchedEffect(currentMatchIndex, matchState) {
         matchState.rowOf(currentMatchIndex)?.let { lazyListState.animateScrollToItem(it) }
     }
@@ -489,8 +497,8 @@ private fun FullLineBody(
                 // Compose lays out CJK with its own (variable) advances → alignment stays correct.
                 val content = remember(index, i) { readRow(file, index, i) }
                 val rowMatches = matchState.indicesIn(i)
-                val annotated = remember(content.text, rowMatches, matchState) {
-                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches)
+                val annotated = remember(content.text, rowMatches, matchState, hitTint) {
+                    buildHighlight(content.bytes, content.text, content.rowStart, matchState, rowMatches, hitTint)
                 }
                 RowFrame(
                     gutter = index.lineNumber(i).toString(), // rows == lines here
@@ -653,8 +661,10 @@ private fun buildHighlight(
     baseByte: Long,
     matches: MatchState,
     range: IntRange?,
+    highlight: Color,
 ): AnnotatedString {
     if (range == null || text.isEmpty()) return AnnotatedString(text)
+    val style = SpanStyle(background = highlight)
     return buildAnnotatedString {
         append(text)
         for (i in range) {
@@ -664,10 +674,9 @@ private fun buildHighlight(
             val startChar = if (startByte == 0) 0 else String(bytes, 0, startByte, Charsets.UTF_8).length
             val endChar = String(bytes, 0, endByte, Charsets.UTF_8).length.coerceAtMost(text.length)
             if (startChar < text.length && endChar > startChar) {
-                addStyle(HighlightStyle, startChar, endChar)
+                addStyle(style, startChar, endChar)
             }
         }
     }
 }
 
-private val HighlightStyle = SpanStyle(background = SearchHighlightColor)

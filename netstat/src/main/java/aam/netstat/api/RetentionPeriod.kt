@@ -1,6 +1,6 @@
 package aam.netstat.api
 
-enum class RetentionPeriod {
+public enum class RetentionPeriod {
     ONE_HOUR,
     SIX_HOURS,
     ONE_DAY,

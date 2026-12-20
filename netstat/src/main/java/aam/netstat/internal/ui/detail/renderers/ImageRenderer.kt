@@ -3,11 +3,14 @@ package aam.netstat.internal.ui.detail.renderers
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
 import aam.netstat.internal.ui.common.StatCell
+import aam.netstat.internal.ui.common.StatRow
 import aam.netstat.internal.ui.common.formatSize
+import aam.netstat.internal.ui.detail.BodyLoading
+import aam.netstat.internal.ui.detail.UnreadableBodyState
+import aam.netstat.internal.ui.detail.rememberBodyDocuments
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatShapes
 import aam.netstat.internal.ui.theme.NetstatTheme
-import aam.netstat.internal.ui.theme.NetstatType
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -22,9 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +71,8 @@ internal fun decodeImage(bytes: ByteArray?, file: File?): DecodedImage {
     return DecodedImage(bitmap, width, height)
 }
 
+internal const val IMAGE_LABEL = "Image"
+
 internal class ImageRenderer : BodyRenderer {
     override val supportsSearch: Boolean = false
 
@@ -78,7 +82,9 @@ internal class ImageRenderer : BodyRenderer {
 
     @Composable
     override fun Render(body: ByteArray, params: RenderParams, modifier: Modifier) {
-        ImageBody(image = remember(body) { decodeImage(body, null) }, modifier = modifier)
+        val image = rememberBodyDocuments().image
+        LaunchedEffect(body) { image.load(body) { decodeImage(body, null) } }
+        image.value?.let { ImageBody(it, modifier) } ?: BodyLoading(modifier)
     }
 }
 
@@ -94,16 +100,11 @@ internal fun ImageBody(
 ) {
     val bitmap = image.bitmap
     if (bitmap == null) {
-        Box(
-            modifier = modifier.fillMaxSize().background(NetstatColors.Screen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Failed to decode image", style = NetstatType.Body.copy(color = NetstatColors.TextMuted))
-        }
+        UnreadableBodyState(IMAGE_LABEL, modifier)
         return
     }
     // Owns its code surface (hairline + #FBFBFE) because the design pads this area by 14, not 10.
-    Column(modifier = modifier.fillMaxSize().background(NetstatColors.Screen)) {
+    Column(modifier = modifier.fillMaxSize().background(NetstatColors.CodeSurface)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(NetstatColors.Divider))
         Column(
             modifier = Modifier
@@ -127,18 +128,18 @@ internal fun ImageBody(
                     contentScale = ContentScale.Fit,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatRow { cell ->
                 StatCell(
                     label = "Dimensions",
                     value = "${image.width} × ${image.height}",
                     valueFontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
+                    modifier = cell,
                 )
                 StatCell(
                     label = "Decoded",
                     value = formatSize(image.decodedBytes),
                     valueFontSize = 14.sp,
-                    modifier = Modifier.weight(1f),
+                    modifier = cell,
                 )
             }
         }

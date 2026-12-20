@@ -23,7 +23,7 @@ import com.squareup.moshi.JsonClass
  */
 @JsonClass(generateAdapter = true)
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-data class PinnedKeyCapture(
+public data class PinnedKeyCapture(
     val pin: String = "",
     val matched: Boolean? = null,
     val matchedAt: String? = null,
@@ -49,7 +49,7 @@ data class PinnedKeyCapture(
  */
 @JsonClass(generateAdapter = true)
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-data class PinningCapture(
+public data class PinningCapture(
     val enforced: Boolean = false,
     val pinnerConfigured: Boolean = false,
     val pins: List<PinnedKeyCapture> = emptyList(),
@@ -62,7 +62,7 @@ data class PinningCapture(
  * `serializeCertificateChain` handle the certificate-chain column.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-object PinningSerializer {
+internal object PinningSerializer {
 
     private val adapter: JsonAdapter<PinningCapture> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         NetstatJson.moshi.adapter(PinningCapture::class.java)

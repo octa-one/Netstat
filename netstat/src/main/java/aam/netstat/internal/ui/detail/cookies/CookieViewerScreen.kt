@@ -1,19 +1,19 @@
 package aam.netstat.internal.ui.detail.cookies
 
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.ui.common.CardRowDivider
-import aam.netstat.internal.ui.common.CardSectionHeader
+import aam.netstat.internal.ui.common.CardInset
+import aam.netstat.internal.ui.common.CardRowPadding
 import aam.netstat.internal.ui.common.CopyIconButton
-import aam.netstat.internal.ui.common.KeyBadge
 import aam.netstat.internal.ui.common.KeyValueRow
-import aam.netstat.internal.ui.common.NetstatCard
+import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatEmptyHint
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.NetstatOverflowAction
+import aam.netstat.internal.ui.common.NetstatSectionCard
+import aam.netstat.internal.ui.common.Pill
 import aam.netstat.internal.ui.common.REDACTION_SENTINEL
 import aam.netstat.internal.ui.common.rememberCopyAction
-import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -24,14 +24,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Cookie
@@ -57,7 +52,7 @@ internal fun CookieViewerScreen(
         factory = transactionDetailFactory(transactionId),
     ),
 ) {
-    val detail by viewModel.detail.collectAsState(initial = null)
+    val detail by viewModel.detail.collectAsState()
     val sections by viewModel.sections.collectAsState()
 
     CookieViewerContent(
@@ -65,6 +60,7 @@ internal fun CookieViewerScreen(
         sent = sections.sentCookies,
         received = sections.setCookies,
         onBack = onBack,
+        loading = !sections.loaded,
     )
 }
 
@@ -74,16 +70,18 @@ private fun CookieViewerContent(
     sent: List<Pair<String, String>>,
     received: List<ParsedCookie>,
     onBack: () -> Unit,
+    loading: Boolean = false,
 ) {
     val copy = rememberCopyAction()
 
-    val copySent = { copy(sent.joinToString("; ") { (n, v) -> "$n=$v" }, "Cookies copied") }
-    val copySet = { copy(received.joinToString("\n", transform = ::setCookieLine), "Cookies copied") }
+    val copySent = { copy(sent.joinToString("; ") { (n, v) -> "$n=$v" }) }
+    val copySet = { copy(received.joinToString("\n", transform = ::setCookieLine)) }
 
     NetstatDetailScaffold(
         title = "Cookies",
         subtitle = requestLine,
         onBack = onBack,
+        loading = loading,
         actions = {
             NetstatOverflowAction { dismiss ->
                 NetstatMenuItem(
@@ -114,47 +112,40 @@ private fun CookieViewerContent(
             return@NetstatDetailScaffold
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp + systemBottomInset()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        NetstatCardColumn(innerPadding = innerPadding) {
             if (sent.isNotEmpty()) {
-                NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                    CardSectionHeader(
-                        title = "Sent with the request",
-                        count = sent.size,
-                        trailing = { CopyIcon("Copy sent cookies", onClick = copySent) },
-                    )
+                NetstatSectionCard(
+                    title = "Sent with the request",
+                    count = sent.size,
+                    action = { CopyIcon("Copy sent cookies", onClick = copySent) },
+                ) {
                     sent.forEach { (name, value) ->
-                        CardRowDivider()
-                        KeyValueRow(name = name, value = value)
+                        row { KeyValueRow(name = name, value = value) }
                     }
                 }
             }
 
             if (received.isNotEmpty()) {
-                NetstatCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                    CardSectionHeader(
-                        title = "Set by the response",
-                        count = received.size,
-                        trailing = { CopyIcon("Copy set cookies", onClick = copySet) },
-                    )
+                NetstatSectionCard(
+                    title = "Set by the response",
+                    count = received.size,
+                    action = { CopyIcon("Copy set cookies", onClick = copySet) },
+                ) {
                     received.forEach { cookie ->
-                        CardRowDivider()
-                        KeyValueRow(name = cookie.name, value = cookie.value)
-                        val attributes = cookieAttributes(cookie)
-                        if (attributes.isNotEmpty()) {
-                            CardRowDivider()
-                            CookieAttributesRow(attributes)
+                        // A cookie is one row of this card even when it has attributes: they are
+                        // that cookie's, not a second entry. So they hang under its value with no
+                        // rule at all — a rule here would be the same hairline the card puts
+                        // *between* two cookies, and the eye cannot tell which grouping it means.
+                        row {
+                            Column {
+                                KeyValueRow(name = cookie.name, value = cookie.value)
+                                val attributes = cookieAttributes(cookie)
+                                if (attributes.isNotEmpty()) CookieAttributes(attributes)
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -164,12 +155,24 @@ private fun CopyIcon(description: String, onClick: () -> Unit) {
     CopyIconButton(contentDescription = description, onClick = onClick)
 }
 
-/** A `Set-Cookie`'s attributes: the design's own row under the value, label over wrapped chips. */
+/**
+ * A `Set-Cookie`'s attributes: label over wrapped chips, hanging under the cookie's value.
+ *
+ * Not a row of the card — a continuation of one, so it takes the card's horizontal inset but no
+ * top padding of its own: the value row's own bottom padding is already the gap above it, and the
+ * two together close as a single row.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CookieAttributesRow(attributes: List<CookieAttribute>) {
+private fun CookieAttributes(attributes: List<CookieAttribute>) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = CardInset,
+                end = CardInset,
+                bottom = CardRowPadding.calculateBottomPadding(),
+            ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("attributes", style = NetstatType.Meta.copy(color = NetstatColors.TextTertiary))
@@ -177,7 +180,7 @@ private fun CookieAttributesRow(attributes: List<CookieAttribute>) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            attributes.forEach { KeyBadge(it.label, tone = if (it.emphasised) RolePalette.Warn else RolePalette.Muted, mono = true) }
+            attributes.forEach { Pill(it.label, if (it.emphasised) RolePalette.Warn else RolePalette.Muted) }
         }
     }
 }

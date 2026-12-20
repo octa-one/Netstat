@@ -51,28 +51,28 @@ class PresetsControllerTest {
     fun `saving publishes the new preset`() {
         val controller = controller()
 
-        assertTrue(controller.save("Checkout", FilterState(method = "POST")))
+        assertTrue(controller.save("Checkout", FilterState(methods = setOf("POST"))))
         assertEquals(listOf("Checkout"), controller.saved.value.map { it.first })
         assertTrue(controller.takenNames().reserves("checkout"))
     }
 
     @Test
     fun `a taken name is refused rather than overwritten`() {
-        val store = FakeStore("Checkout" to FilterState(method = "POST"))
+        val store = FakeStore("Checkout" to FilterState(methods = setOf("POST")))
         val controller = controller(store)
         val writesBefore = store.writes
 
         // Same name in another case is the same name — the filters behind it are left alone.
-        assertFalse(controller.save("checkout", FilterState(method = "GET")))
+        assertFalse(controller.save("checkout", FilterState(methods = setOf("GET"))))
         assertEquals(writesBefore, store.writes)
-        assertEquals("POST", controller.saved.value.single().second.method)
+        assertEquals(setOf("POST"), controller.saved.value.single().second.methods)
     }
 
     @Test
     fun `a built-in's name is taken too`() {
         val controller = controller(config = configOf("Failures" to "status=5xx"))
 
-        assertFalse(controller.save("failures", FilterState(hasError = true)))
+        assertFalse(controller.save("failures", FilterState(statusBuckets = ERROR_BUCKETS)))
         assertTrue(controller.saved.value.isEmpty())
     }
 
@@ -81,21 +81,21 @@ class PresetsControllerTest {
         val store = FakeStore()
         val controller = controller(store)
 
-        assertFalse(controller.save("   ", FilterState(method = "GET")))
+        assertFalse(controller.save("   ", FilterState(methods = setOf("GET"))))
         assertEquals(0, store.writes)
     }
 
     @Test
     fun `a name is stored trimmed`() {
         val store = FakeStore()
-        controller(store).save("  Checkout  ", FilterState(method = "POST"))
+        controller(store).save("  Checkout  ", FilterState(methods = setOf("POST")))
 
         assertEquals(listOf("Checkout"), store.entries.keys.toList())
     }
 
     @Test
     fun `a saved preset hides the built-in that shares its name, and deleting it brings that back`() {
-        val store = FakeStore("Failures" to FilterState(hasError = true))
+        val store = FakeStore("Failures" to FilterState(statusBuckets = ERROR_BUCKETS))
         val controller = controller(store, configOf("failures" to "status=5xx", "Slow calls" to "dur>1s"))
 
         // Theirs wins: the built-in is dropped while a saved preset holds the name.
@@ -109,7 +109,7 @@ class PresetsControllerTest {
 
     @Test
     fun `restore puts a deleted preset back under its own name`() {
-        val store = FakeStore("Checkout" to FilterState(method = "POST"))
+        val store = FakeStore("Checkout" to FilterState(methods = setOf("POST")))
         val controller = controller(store)
         val deleted = controller.saved.value.single()
 
@@ -119,7 +119,7 @@ class PresetsControllerTest {
         // The name was this preset's, so the undo is not a save claiming a taken one.
         controller.restore(deleted)
         assertEquals(listOf("Checkout"), controller.saved.value.map { it.first })
-        assertEquals("POST", controller.saved.value.single().second.method)
+        assertEquals(setOf("POST"), controller.saved.value.single().second.methods)
     }
 
     @Test

@@ -1,10 +1,7 @@
 package aam.netstat.internal.ui.detail.json
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
@@ -14,10 +11,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** What parsing a body as JSON produced — or, when it is not JSON, the text to show instead. */
+/** What parsing a body as JSON produced. */
 internal sealed interface JsonParseResult {
     data object Loading : JsonParseResult
-    data class Failed(val raw: String) : JsonParseResult
+    /** Not JSON, or JSON that was cut: the viewer shows the text as it is. */
+    data object Failed : JsonParseResult
     data class Success(val node: JsonNode) : JsonParseResult
 }
 
@@ -40,11 +38,7 @@ internal class JsonDocumentState(private val scope: CoroutineScope) {
     var lines by mutableStateOf<List<JsonLine>>(emptyList())
         private set
 
-    var collapsed by mutableStateOf<Set<String>>(emptySet())
-        private set
-
-    /** JSONPath of the tapped line — the row highlight and the breadcrumb's source. */
-    var selectedNodeId by mutableStateOf<String?>(null)
+    var collapsed by mutableStateOf<Set<Int>>(emptySet())
         private set
 
     private var parsedBody: ByteArray? = null
@@ -73,29 +67,17 @@ internal class JsonDocumentState(private val scope: CoroutineScope) {
         parseJob?.cancel()
         parse = JsonParseResult.Loading
         collapsed = emptySet()
-        selectedNodeId = null
         parseJob = scope.launch {
             parse = withContext(Dispatchers.Default) {
                 runCatching { JsonParseResult.Success(JsonNode.parse(body)) }
-                    .getOrElse { JsonParseResult.Failed(String(body, Charsets.UTF_8)) }
+                    .getOrElse { JsonParseResult.Failed }
             }
         }
     }
 
-    fun toggleCollapsed(path: String) {
-        collapsed = if (path in collapsed) collapsed - path else collapsed + path
+    fun toggleCollapsed(nodeId: Int) {
+        collapsed = if (nodeId in collapsed) collapsed - nodeId else collapsed + nodeId
     }
 
-    fun isCollapsed(path: String): Boolean = path in collapsed
-
-    fun select(path: String) {
-        selectedNodeId = path
-    }
-}
-
-/** Composition-scoped [JsonDocumentState] for `@Preview`s — see `rememberBodyViewState`. */
-@Composable
-internal fun rememberJsonDocumentState(): JsonDocumentState {
-    val scope = rememberCoroutineScope()
-    return remember { JsonDocumentState(scope) }
+    fun isCollapsed(nodeId: Int): Boolean = nodeId in collapsed
 }

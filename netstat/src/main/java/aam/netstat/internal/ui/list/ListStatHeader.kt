@@ -24,17 +24,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -42,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,48 +47,93 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * What the list header counts, which depends on what the list is currently showing.
  *
  * The unfiltered feed counts requests and errors (1b). A protocol filter re-counts in that
- * protocol's own terms — operations and the ones whose body carried errors (3c), streams and the
- * ones still running (3j). A scoped list counts the connection's own entries and names it
- * (3i frames, 3k messages, 3L events).
+ * protocol's own terms — operations and the ones whose body carried errors (3c). A scoped
+ * list counts the connection's own entries and names it (3i frames, 3k messages).
  *
- * @param trailing text after the separator dot — the socket's operation (3k) or a stream's
- *   "live · 34s" (3L, with [trailingLive] putting the liveness dot in front of it).
+ * @param trailing text after the separator dot — the messages between the requests, or the
+ *   connection the list is scoped to.
  */
 internal data class ListStat(
     val count: Int,
     val noun: String,
-    val glyph: ImageVector = Icons.AutoMirrored.Filled.ShowChart,
-    val tone: Color = NetstatColors.ActivityPulse,
     val secondaryCount: Int? = null,
     val secondaryNoun: String? = null,
-    val secondaryTone: Color = NetstatColors.Error,
+    /** The tones: null takes the default of the role — the header resolves it, since a token cannot
+     *  be a default here: this is built outside a composition. */
+    val secondaryTone: Color? = null,
     val trailing: String? = null,
-    val trailingTone: Color = RolePalette.Green.content,
-    val trailingLive: Boolean = false,
-)
-
-/** The 1b default: captured requests, with the failure count beside them once there is one. */
-internal fun requestStat(requestCount: Int, errorCount: Int): ListStat = ListStat(
-    count = requestCount,
-    noun = "requests",
-    secondaryCount = errorCount.takeIf { it > 0 },
-    secondaryNoun = "errors",
+    /** [trailing] for a narrow header, when it can be said shorter. A name cannot; it is ellipsised. */
+    val trailingShort: String? = null,
+    val trailingTone: Color? = null,
 )
 
 /**
- * The transaction list's custom top area (design 1b): an activity-pulse glyph with a translucent
- * halo, the counts of [stat] and the overflow menu (3h). Desaturates to grey while capture is
- * [paused] (2p).
+ * The 1b default: captured requests, with the failure count beside them once there is one, and the
+ * messages the timeline interleaves with them. Those are counted apart rather than folded
+ * into the requests: "8 requests" next to forty socket messages has to keep meaning eight requests,
+ * and leaving them out made a feed of mostly messages look like it held eight rows.
+ *
+ * [messageTone] is passed in because this is built outside a composition.
+ */
+internal fun requestStat(
+    requestCount: Int,
+    errorCount: Int,
+    messageCount: Int = 0,
+    messageTone: Color? = null,
+): ListStat = ListStat(
+    count = requestCount,
+    noun = if (requestCount == 1) "request" else "requests",
+    secondaryCount = errorCount.takeIf { it > 0 },
+    secondaryNoun = if (errorCount == 1) "error" else "errors",
+    trailing = messageCount.takeIf { it > 0 }?.let { if (it == 1) "1 message" else "${compactCount(it)} messages" },
+    trailingShort = messageCount.takeIf { it > 0 }?.let { "${compactCount(it)} msg" },
+    trailingTone = messageTone,
+)
+
+/** "812", "2.8k", "14k", "1.2M": rounded down, so it never claims more than there is. */
+internal fun compactCount(count: Int): String {
+    fun scaled(unit: Int, suffix: String): String {
+        val whole = count / unit
+        val tenth = count % unit / (unit / 10)
+        return if (whole >= 10 || tenth == 0) "$whole$suffix" else "$whole.$tenth$suffix"
+    }
+    return when {
+        count < 1_000 -> count.toString()
+        count < 1_000_000 -> scaled(1_000, "k")
+        else -> scaled(1_000_000, "M")
+    }
+}
+
+/** The header's nouns where the whole word does not fit; one that has no short form keeps its own. */
+internal fun shortNoun(noun: String): String = when (noun) {
+    "request", "requests" -> "req"
+    "error", "errors", "with errors" -> "err"
+    "message", "messages" -> "msg"
+    "operation", "operations" -> "ops"
+    "received" -> "recv"
+    else -> noun
+}
+
+/**
+ * The transaction list's custom top area (design 1b): the live [TrafficBars], the
+ * counts of [stat] and the overflow menu (3h). The menu always has its place: the counts take what
+ * is left beside it, and are said shorter when that is not enough. Desaturates to grey while capture is [paused] (2p).
  */
 @Composable
 internal fun ListStatHeader(
@@ -104,6 +144,8 @@ internal fun ListStatHeader(
     presetCount: Int = 0,
     onSavedPresets: () -> Unit = {},
     onTogglePause: () -> Unit = {},
+    /** What [TrafficBars] counts arrivals by. */
+    newestEntryId: Flow<Long> = emptyFlow(),
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
@@ -112,81 +154,9 @@ internal fun ListStatHeader(
             .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val glyphColor = if (paused) NetstatColors.TextFaint else stat.tone
-        // Activity glyph with a 4dp translucent halo ring.
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(glyphColor.copy(alpha = 0.16f))
-                .padding(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(glyphColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    stat.glyph,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        TrafficBars(newestEntryId, paused)
         Spacer(Modifier.width(10.dp))
-        // 1i: with nothing captured the count reads faint rather than disappearing — the row
-        // still has to carry the kebab (presets / export / pause / clear).
-        val empty = stat.count == 0
-        Text(
-            text = stat.count.toString(),
-            style = NetstatType.StatValue.copy(
-                letterSpacing = (-0.02).em,
-                color = when {
-                    empty -> NetstatColors.TextFaint
-                    paused -> NetstatColors.TextMuted
-                    else -> NetstatColors.TextPrimary
-                },
-            ),
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            stat.noun,
-            style = NetstatType.BannerSubtitle.copy(
-                fontSize = 12.5.sp,
-                color = if (empty) NetstatColors.TextFaint else NetstatColors.TextMuted,
-            ),
-        )
-        if (stat.secondaryCount != null && stat.secondaryNoun != null) {
-            StatSeparator()
-            Text(
-                text = stat.secondaryCount.toString(),
-                style = NetstatType.StatValue.copy(
-                    fontSize = 16.sp,
-                    letterSpacing = (-0.02).em,
-                    color = stat.secondaryTone,
-                ),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                stat.secondaryNoun,
-                style = NetstatType.BannerSubtitle.copy(fontSize = 12.5.sp, color = stat.secondaryTone),
-            )
-        }
-        stat.trailing?.let { trailing ->
-            StatSeparator()
-            if (stat.trailingLive) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(stat.trailingTone))
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                trailing,
-                style = NetstatType.BannerSubtitle.copy(fontSize = 12.5.sp, color = stat.trailingTone),
-                maxLines = 1,
-            )
-        }
-        Spacer(Modifier.weight(1f))
+        StatCounts(stat, paused, Modifier.weight(1f))
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
                 Icon(
@@ -221,6 +191,104 @@ internal fun ListStatHeader(
                     onClick = { menuOpen = false; onClearAll() },
                 )
             }
+        }
+    }
+}
+
+/**
+ * The counts, in the longest wording that fits: whole words, short ones, then without what comes
+ * last. At a large font on a small phone even that can be too wide, and the end is ellipsised.
+ */
+@Composable
+private fun StatCounts(stat: ListStat, paused: Boolean, modifier: Modifier = Modifier) {
+    val spoken = listOfNotNull(
+        "${stat.count} ${stat.noun}",
+        stat.secondaryCount?.let { "$it ${stat.secondaryNoun.orEmpty()}" },
+        stat.trailing,
+    ).joinToString(", ")
+    val wordings = buildList<@Composable () -> Unit> {
+        add { StatWording(stat, paused) }
+        add { StatWording(stat, paused, short = true) }
+        // A name is worth more cut than gone; a third count is not worth cutting the others for.
+        if (stat.trailingShort != null) add { StatWording(stat, paused, short = true, trailing = false) }
+    }
+    SubcomposeLayout(modifier.clearAndSetSemantics { contentDescription = spoken }) { constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        var chosen: Placeable? = null
+        for ((index, wording) in wordings.withIndex()) {
+            val measurable = subcompose(index, wording).single()
+            val fits = index == wordings.lastIndex ||
+                measurable.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth
+            if (fits) {
+                chosen = measurable.measure(loose)
+                break
+            }
+        }
+        val placeable = checkNotNull(chosen)
+        layout(constraints.maxWidth, placeable.height) { placeable.place(0, 0) }
+    }
+}
+
+@Composable
+private fun StatWording(stat: ListStat, paused: Boolean, short: Boolean = false, trailing: Boolean = true) {
+    val noun = { word: String -> if (short) shortNoun(word) else word }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // 1i: with nothing captured the count reads faint rather than disappearing — the row
+        // still has to carry the kebab (presets / export / pause / clear).
+        val empty = stat.count == 0
+        Text(
+            text = compactCount(stat.count),
+            maxLines = 1,
+            style = NetstatType.StatValue.copy(
+                letterSpacing = (-0.02).em,
+                color = when {
+                    empty -> NetstatColors.TextFaint
+                    paused -> NetstatColors.TextMuted
+                    else -> NetstatColors.TextPrimary
+                },
+            ),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            noun(stat.noun),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = NetstatType.BannerSubtitle.copy(
+                fontSize = 12.5.sp,
+                color = if (empty) NetstatColors.TextFaint else NetstatColors.TextMuted,
+            ),
+        )
+        if (stat.secondaryCount != null && stat.secondaryNoun != null) {
+            StatSeparator()
+            Text(
+                text = compactCount(stat.secondaryCount),
+                maxLines = 1,
+                style = NetstatType.StatValue.copy(
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.02).em,
+                    color = stat.secondaryTone ?: NetstatColors.Error,
+                ),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                noun(stat.secondaryNoun),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = NetstatType.BannerSubtitle.copy(
+                    fontSize = 12.5.sp,
+                    color = stat.secondaryTone ?: NetstatColors.Error,
+                ),
+            )
+        }
+        if (stat.trailing != null && trailing) {
+            val trailingTone = stat.trailingTone ?: RolePalette.Green.content
+            StatSeparator()
+            Text(
+                stat.trailingShort?.takeIf { short } ?: stat.trailing,
+                style = NetstatType.BannerSubtitle.copy(fontSize = 12.5.sp, color = trailingTone),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -338,6 +406,7 @@ private fun RecentSearchStrip(
                 label = recent,
                 selected = false,
                 onClick = { onPickRecent(recent) },
+                toggle = false,
                 leadingIcon = {
                     Icon(
                         Icons.Default.Schedule,
@@ -359,6 +428,7 @@ private fun RecentSearchStrip(
             label = "Clear history",
             selected = false,
             onClick = onClearRecents,
+            toggle = false,
             leadingIcon = {
                 Icon(
                     Icons.Default.Close,
@@ -378,7 +448,7 @@ private fun RecentSearchStrip(
 private fun ListStatHeaderPreview() {
     NetstatTheme {
         Column {
-            ListStatHeader(requestStat(128, 8), onExport = {}, onClearAll = {}, presetCount = 3)
+            ListStatHeader(requestStat(128, 8, 42, NetstatColors.TextMuted), onExport = {}, onClearAll = {}, presetCount = 3)
             ListStatHeader(requestStat(0, 0), onExport = {}, onClearAll = {})
             ListStatHeader(requestStat(128, 8), onExport = {}, onClearAll = {}, paused = true)
             // 3i — scoped to a socket.
@@ -386,8 +456,6 @@ private fun ListStatHeaderPreview() {
                 ListStat(
                     count = 27,
                     noun = "frames",
-                    glyph = Icons.Default.Link,
-                    tone = RolePalette.Teal.content,
                     trailing = "orders",
                 ),
                 onExport = {},
@@ -398,23 +466,9 @@ private fun ListStatHeaderPreview() {
                 ListStat(
                     count = 41,
                     noun = "operations",
-                    tone = NetstatColors.ActivityPulse,
                     secondaryCount = 3,
                     secondaryNoun = "with errors",
                     secondaryTone = NetstatColors.Warning,
-                ),
-                onExport = {},
-                onClearAll = {},
-            )
-            // 3L — scoped to a live stream.
-            ListStatHeader(
-                ListStat(
-                    count = 128,
-                    noun = "events",
-                    glyph = Icons.Default.RssFeed,
-                    tone = RolePalette.Amber.content,
-                    trailing = "live · 34s",
-                    trailingLive = true,
                 ),
                 onExport = {},
                 onClearAll = {},

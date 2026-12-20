@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 
 @Composable
-fun NetstatOverlay(
+public fun NetstatOverlay(
     enabled: Boolean = true,
     initialPosition: Offset? = null,
     content: @Composable () -> Unit,

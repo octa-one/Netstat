@@ -6,13 +6,8 @@ import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.util.NetstatJson
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
+import okio.BufferedSink
 import java.util.UUID
-
-@JsonClass(generateAdapter = true)
-internal data class PostmanCollection(
-    val info: PostmanInfo,
-    val item: List<PostmanItem>,
-)
 
 @JsonClass(generateAdapter = true)
 internal data class PostmanInfo(
@@ -30,6 +25,8 @@ internal data class PostmanItem(
 @JsonClass(generateAdapter = true)
 internal data class PostmanRequest(
     val method: String,
+    /** What the captured request had that this one does not. */
+    val description: String? = null,
     val header: List<PostmanHeader>,
     val url: PostmanUrl,
     val body: PostmanBody? = null,
@@ -49,44 +46,61 @@ internal data class PostmanUrl(
 @JsonClass(generateAdapter = true)
 internal data class PostmanBody(val mode: String = "raw", val raw: String)
 
-private val collectionAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
-    NetstatJson.moshi.adapter(PostmanCollection::class.java).indent("  ")
+private val infoAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(PostmanInfo::class.java)
+}
+private val itemAdapter by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    NetstatJson.moshi.adapter(PostmanItem::class.java)
 }
 
-internal object PostmanExporter {
+/** Computed when the request is sent; a stale length would cut it or leave the server waiting. */
+private val COMPUTED_HEADERS = setOf("content-length", "transfer-encoding", "connection", "host")
 
-    fun export(
-        transactions: List<TransactionDetail>,
-        bodyResolver: (String) -> ByteArray?,
-    ): String {
-        val items = transactions
-            .filter { it.transaction.type == EntryType.HTTP && it.request != null }
-            .map { detail -> buildItem(detail.request!!, bodyResolver) }
+internal object PostmanExporter : Exporter() {
 
-        val collection = PostmanCollection(
-            info = PostmanInfo(
-                name = "Netstat Export",
-                schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-                postmanId = UUID.randomUUID().toString(),
-            ),
-            item = items,
-        )
-        return collectionAdapter.toJson(collection)
+    override fun open(sink: BufferedSink, bodyResolver: (String) -> ByteArray?) = object : ExportDocument {
+        private val json = prettyJson(sink)
+
+        init {
+            json.beginObject().name("info")
+            infoAdapter.toJson(
+                json,
+                PostmanInfo(
+                    name = "Netstat Export",
+                    schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+                    postmanId = UUID.randomUUID().toString(),
+                ),
+            )
+            json.name("item").beginArray()
+        }
+
+        override fun add(detail: TransactionDetail) {
+            if (detail.transaction.type != EntryType.HTTP) return
+            itemAdapter.toJson(json, buildItem(detail.request ?: return, bodyResolver))
+        }
+
+        override fun finish() {
+            json.endArray().endObject()
+            json.flush()
+        }
     }
 
     private fun buildItem(req: HttpRequestEntity, bodyResolver: (String) -> ByteArray?): PostmanItem {
-        val headers = HeaderParser.parseFlat(req.headers).map { (name, value) ->
+        val headers = HeaderParser.parseFlat(req.headers).filter { it.first.lowercase() !in COMPUTED_HEADERS }.map { (name, value) ->
             PostmanHeader(key = name, value = value)
         }
-        val body = req.bodyRef?.let { ref ->
-            bodyResolver(ref)?.let { bytes ->
-                PostmanBody(raw = String(bytes, Charsets.UTF_8))
-            }
-        }
+        val bytes = req.bodyRef?.let(bodyResolver)
+        val text = bytes?.let { decodeText(it, req.contentType, req.truncated) }
+        val note = listOfNotNull(
+            req.missingBodyNote(),
+            if (bytes != null && text == null) "The body is binary (${bytes.size} bytes) and is left out." else null,
+            if (bytes != null && req.truncated) cutBodyNote(bytes.size.toLong(), req.fullSize) else null,
+        ).joinToString(" ")
         return PostmanItem(
             name = "${req.method} ${req.path}",
             request = PostmanRequest(
                 method = req.method,
+                description = note.ifEmpty { null },
                 header = headers,
                 url = PostmanUrl(
                     raw = req.url,
@@ -94,7 +108,7 @@ internal object PostmanExporter {
                     host = listOf(req.host),
                     path = req.path.split("/").filter { it.isNotEmpty() },
                 ),
-                body = body,
+                body = text?.let { PostmanBody(raw = it) },
             ),
         )
     }
