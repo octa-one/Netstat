@@ -10,8 +10,6 @@ Netstat is an on-device network inspection library for Android (a Chucker altern
 - `:netstat-okhttp` — OkHttp adapter (interceptors, event listener, WebSocket wrappers). Public entry: `aam.netstat.okhttp.NetstatOkHttp` (`configure`, `interceptor`, `newWebSocket`, `webSocketFactory`, ...). Future adapters (Ktor, Cronet) follow this pattern as sibling modules.
 - `:app` — demo app that exercises the library.
 
-Reference docs at repo root (`TECHNICAL_ASSIGNMENT.md`, `IMPLEMENTATION_PLAN.md`, `PHASE_4_PLAN.md`, `PHASE_5_PLAN.md`) are feature specs / plans, not current-state documentation.
-
 ## Commands
 
 ```bash
