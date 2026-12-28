@@ -100,4 +100,6 @@ dependencies {
     // tests launch NetstatActivity, which the library's own manifest declares.
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    // Compose brings 3.5.0, which crashes on Android 16 (InputManager.getInstance is gone).
+    androidTestImplementation(libs.androidx.test.espresso)
 }
