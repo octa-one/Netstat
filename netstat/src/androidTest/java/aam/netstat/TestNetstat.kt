@@ -44,6 +44,7 @@ internal object TestNetstat {
         Netstat.init(ApplicationProvider.getApplicationContext()) {
             redactHeaders = setOf("Authorization")
             showNotification = false
+            mockingEnabled = true
             messageLabelers = listOf(verbLabeler)
         }
     }

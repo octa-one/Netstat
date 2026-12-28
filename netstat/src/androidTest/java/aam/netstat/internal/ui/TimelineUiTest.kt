@@ -5,6 +5,8 @@ import aam.netstat.api.Netstat
 import aam.netstat.api.NetstatConnection
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
+import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.mock.condition
 import aam.netstat.internal.ui.list.ListStatHeader
 import aam.netstat.internal.ui.list.requestStat
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -36,6 +38,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -66,6 +69,39 @@ class TimelineUiTest {
     @After
     fun tearDown() {
         scenario?.close()
+        val mocks = NetstatDelegateImpl.component.mocks()
+        mocks.state.value.rules.forEach { mocks.delete(it.id) }
+    }
+
+    @Test
+    fun aCapturedCallBecomesAMock() {
+        request("/mock-me")
+        launch()
+
+        waitFor(text("mock-me", substring = true))
+        waitFor(text("1 mock is on"), present = false)
+        compose.onNode(text("mock-me", substring = true)).performClick()
+        waitFor(text("Request URL", substring = true) or text("REQUEST URL"))
+        compose.onNode(hasContentDescription("More")).performClick()
+        waitFor(text("Mock this response"))
+        compose.onNode(text("Mock this response")).performClick()
+
+        waitFor(text("New mock"))
+        waitFor(text("api.example.com"))
+        compose.onNode(text("Save")).performClick()
+        waitFor(text("New mock"), present = false)
+
+        val rule = NetstatDelegateImpl.component.mocks().state.value.rules.single()
+        assertEquals("GET api.example.com/mock-me", rule.condition())
+        assertEquals(200, rule.code)
+        assertEquals("""{"ok":true}""", rule.body.filterNot { it.isWhitespace() })
+
+        waitFor(hasContentDescription("Back"))
+        compose.onNode(hasContentDescription("Back")).performClick()
+        waitFor(text("1 mock is on"))
+        compose.onNode(text("1 mock is on")).performClick()
+        waitFor(text("Use mocks"))
+        waitFor(text("GET api.example.com/mock-me"))
     }
 
     @Test

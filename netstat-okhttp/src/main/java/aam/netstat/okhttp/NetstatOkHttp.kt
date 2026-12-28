@@ -8,6 +8,7 @@ import aam.netstat.okhttp.NetstatOkHttp.newWebSocket
 import aam.netstat.okhttp.internal.NetstatErrorInterceptor
 import aam.netstat.okhttp.internal.NetstatEventListener
 import aam.netstat.okhttp.internal.NetstatInterceptor
+import aam.netstat.okhttp.internal.NetstatMockInterceptor
 import aam.netstat.okhttp.internal.NetstatWebSocketListener
 
 /**
@@ -50,9 +51,21 @@ public object NetstatOkHttp {
     }
 
     /**
+     * Returns an application interceptor that applies the mock rules made in the inspector; it does
+     * nothing unless `NetstatConfig.mockingEnabled` is set. Add via
+     * [okhttp3.OkHttpClient.Builder.addInterceptor] right after [errorInterceptor], which is what
+     * records the calls it answers. Already wired by [configure].
+     */
+    public fun mockInterceptor(): okhttp3.Interceptor {
+        checkInitialized()
+        return NetstatMockInterceptor()
+    }
+
+    /**
      * Configures the OkHttpClient builder with the full capture pipeline:
      * - An event listener factory for per-phase timing (replaces any previously set one)
      * - An application interceptor to capture connection errors (DNS, timeout, etc.)
+     * - An application interceptor that applies the mock rules, if `NetstatConfig.mockingEnabled` is set
      * - A network interceptor to capture successful responses with TLS/certificate info
      *
      * An event listener factory set on the builder *after* this call replaces Netstat's: requests are
@@ -76,6 +89,7 @@ public object NetstatOkHttp {
         return builder
             .eventListenerFactory(NetstatEventListener.Factory)
             .addInterceptor(errorInterceptorFor(networkInterceptor))
+            .addInterceptor(NetstatMockInterceptor())
             .addNetworkInterceptor(networkInterceptor)
     }
 

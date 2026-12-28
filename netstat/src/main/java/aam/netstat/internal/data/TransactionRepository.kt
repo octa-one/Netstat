@@ -624,6 +624,11 @@ public class TransactionRepository @Inject internal constructor(
         dao.insertTag(TransactionTagEntity(transactionId, tag))
     }
 
+    /** Marks a call that a mock rule changed. A tag, so that the list filters by it and exports say it. */
+    public suspend fun markMocked(transactionId: Long) {
+        dao.insertTags(listOf(TransactionTagEntity(transactionId, MOCK_TAG)))
+    }
+
     internal suspend fun removeTag(transactionId: Long, tag: String) {
         dao.deleteTag(transactionId, tag)
     }
@@ -1316,3 +1321,6 @@ private const val MAX_BOUND_IDS = 500
  * or will be collected at a later launch.
  */
 private const val ORPHAN_GRACE_MS = 10 * 60_000L
+
+/** Not just "mock", which an app that mocks by its own means may well use as a tag. */
+internal const val MOCK_TAG = "netstat-mock"

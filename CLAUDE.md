@@ -87,6 +87,18 @@ Dagger 2 with a single `@Singleton` component, `internal/di/NetstatComponent`, c
 
 **OkHttp is `compileOnly`** in `:netstat-okhttp` — the consumer supplies it. Don't change the scope, and never convert okhttp `Headers` with `toMultimap()` (it lowercases header names; use the `names()`/`values()` loop).
 
+### Mocks
+
+Rules made on the device answer a call, fail it or delay it (`internal/mock`, `NetstatMockInterceptor`, screens in `internal/ui/mock`). Off unless the host sets `NetstatConfig.mockingEnabled`; when off, saved rules are not even loaded.
+- **An application interceptor, right after `NetstatErrorInterceptor`**, which already records answers that never touched the network and exceptions. A network interceptor must call `proceed`, so it cannot do this. Consequences: a mocked 3xx is not followed, a mocked 401 does not reach the authenticator, and a client with only `NetstatOkHttp.interceptor()` has no mocks (it needs `errorInterceptor()` and `mockInterceptor()`). WebSocket upgrades are let through.
+- Rules apply while capture is paused: pausing the record must not change what the app is sent.
+- The first enabled rule that fits wins; a new one goes first. `*` is matched by hand, not by a regex, which could backtrack inside the app's call. The query is not compared. The request body is read only when a rule names a GraphQL operation, and only if it is replayable, of known length and small.
+- A mocked call carries the tag `MOCK_TAG` (`netstat-mock`), so filters and exports know it without a schema change. The list shows `MocksBanner` while any rule is in force; keep it, a forgotten mock is a bug hunted elsewhere.
+- Rules and their bodies live in `filesDir/netstat_mocks.json`, apart from the capture, so Clear all, the storage cap and the orphan sweep cannot reach them. They are read once per process: a change reaches other processes at their next start.
+- A mock made from a captured call says what it could not carry over (`MockEditorViewModel.fromCall`): cut bodies, redacted values, binary bodies. A body past `MAX_EDITABLE_CHARS` is sent as it is but not put in a text field.
+
+`MocksTest` (JVM) pins matching and the form, `CaptureAccuracyTest` the interceptor, `TimelineUiTest.aCapturedCallBecomesAMock` the way through the UI.
+
 ### Storage
 
 `TransactionRepository` is the single gateway between capture/UI and persistence. Two stores:

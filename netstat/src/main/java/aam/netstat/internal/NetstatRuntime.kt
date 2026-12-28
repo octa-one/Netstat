@@ -4,6 +4,7 @@ import aam.netstat.api.Netstat
 import aam.netstat.api.NetstatConfig
 import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.data.body.BodyStorage
+import aam.netstat.internal.mock.MockRule
 import aam.netstat.internal.notification.NetstatNotificationManager
 import androidx.annotation.RestrictTo
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,10 @@ public object NetstatRuntime {
     public fun bodyStorage(): BodyStorage = NetstatDelegateImpl.component.bodyStorage()
 
     public fun ioScope(): CoroutineScope = NetstatDelegateImpl.component.ioScope()
+
+    /** The mock rule for a call, or null. [body] is asked for only when a rule depends on it. */
+    public fun findMock(method: String, url: String, contentType: String?, body: () -> ByteArray?): MockRule? =
+        NetstatDelegateImpl.component.mocks().find(method, url, contentType, body)
 
     public fun notificationManager(): NetstatNotificationManager =
         NetstatDelegateImpl.component.notificationManager()

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TheaterComedy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -144,6 +146,9 @@ internal fun ListStatHeader(
     presetCount: Int = 0,
     onSavedPresets: () -> Unit = {},
     onTogglePause: () -> Unit = {},
+    /** Null when the host app did not allow mocking: then there is no such entry. */
+    onMocks: (() -> Unit)? = null,
+    mockCount: Int = 0,
     /** What [TrafficBars] counts arrivals by. */
     newestEntryId: Flow<Long> = emptyFlow(),
 ) {
@@ -170,9 +175,18 @@ internal fun ListStatHeader(
             NetstatMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 MenuRowWithCount(
                     text = "Saved presets",
+                    icon = Icons.Default.Bookmarks,
                     count = presetCount,
                     onClick = { menuOpen = false; onSavedPresets() },
                 )
+                if (onMocks != null) {
+                    MenuRowWithCount(
+                        text = "Mocks",
+                        icon = Icons.Default.TheaterComedy,
+                        count = mockCount,
+                        onClick = { menuOpen = false; onMocks() },
+                    )
+                }
                 NetstatMenuItem(
                     text = "Export",
                     icon = Icons.Default.Share,
@@ -303,7 +317,7 @@ private fun StatSeparator() {
 
 /** A menu row with a trailing mono count ("Saved presets  3") — the 3h presets entry. */
 @Composable
-private fun MenuRowWithCount(text: String, count: Int, onClick: () -> Unit) {
+private fun MenuRowWithCount(text: String, icon: ImageVector, count: Int, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -313,7 +327,7 @@ private fun MenuRowWithCount(text: String, count: Int, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Icon(
-            Icons.Default.Bookmarks,
+            icon,
             contentDescription = null,
             tint = NetstatColors.TextSecondary,
             modifier = Modifier.size(20.dp),

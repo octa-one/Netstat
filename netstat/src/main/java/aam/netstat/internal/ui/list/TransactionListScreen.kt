@@ -15,6 +15,7 @@ import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.export.ExportSheet
+import aam.netstat.internal.ui.mock.MocksBanner
 import aam.netstat.internal.ui.theme.NetstatColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,7 @@ internal fun TransactionListScreen(
     onTransactionClick: (Long) -> Unit,
     onConnectionClick: (Long) -> Unit = {},
     onFrameClick: (Long) -> Unit = {},
+    onMocks: () -> Unit = {},
     /** Set when the screen was opened by the notification's Clear action (2o → 2q). */
     requestClearAll: Boolean = false,
     onClearAllRequestHandled: () -> Unit = {},
@@ -108,6 +110,7 @@ internal fun TransactionListScreen(
     // apart. Names are unique across both, so this concatenation cannot repeat one.
     val allPresets = remember(presets, builtInPresets) { presets + builtInPresets }
     val paused by viewModel.paused.collectAsState()
+    val mocks by viewModel.mocks.collectAsState()
     val snackbar = LocalNetstatSnackbar.current
 
     val searchText by viewModel.searchText.collectAsState()
@@ -330,12 +333,19 @@ internal fun TransactionListScreen(
                     presetCount = allPresets.size,
                     onSavedPresets = { viewModel.openSheet(ListSheet.Presets) },
                     onTogglePause = { viewModel.togglePause() },
+                    onMocks = onMocks.takeIf { viewModel.mockingEnabled },
+                    mockCount = mocks.rules.size,
                     newestEntryId = viewModel.newestEntryId,
                 )
 
                 // 2p: capture stopped — the list is frozen until Resume.
                 if (paused) {
                     PausedBanner(onResume = { viewModel.togglePause() })
+                }
+
+                // Said for as long as it is so: a mock forgotten here is a bug hunted elsewhere.
+                if (mocks.inForce > 0) {
+                    MocksBanner(mocks.inForce, onOpen = onMocks)
                 }
 
                 if (isEmptySetup) {
