@@ -10,7 +10,7 @@ package aam.netstat.internal.ui.common
 internal fun formatDuration(ms: Long): String = when {
     // Spaced, as everywhere else a number meets its unit ("24.3 KB", the timing card's "142 ms").
     ms < 1000 -> "${ms} ms"
-    ms < 60_000 -> "%.1f s".format(ms / 1000.0)
+    ms < 60_000 -> "%.1f s".format(java.util.Locale.ROOT, ms / 1000.0)
     else -> "%dm %02ds".format(ms / 60_000, (ms % 60_000) / 1000)
 }
 
@@ -30,8 +30,8 @@ internal fun formatElapsed(ms: Long): String {
 /** "512 B" / "1.2 KB" / "3.4 MB" — sizes across list and detail screens. */
 internal fun formatSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
-    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes < 1024 * 1024 -> "%.1f KB".format(java.util.Locale.ROOT, bytes / 1024.0)
+    else -> "%.1f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
 }
 
 /** Standard reason phrase for an HTTP status code, e.g. 200 → "OK". Empty for unknown codes. */
