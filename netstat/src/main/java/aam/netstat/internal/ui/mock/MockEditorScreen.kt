@@ -10,9 +10,10 @@ import aam.netstat.internal.ui.common.LocalNetstatSnackbar
 import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatConfirmDialog
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
+import aam.netstat.internal.ui.common.NetstatFab
+import aam.netstat.internal.ui.common.NetstatFabReach
+import aam.netstat.internal.ui.common.NetstatFabRoom
 import aam.netstat.internal.ui.common.NetstatFieldGroupCard
-import aam.netstat.internal.ui.common.NetstatMenuItem
-import aam.netstat.internal.ui.common.NetstatOverflowAction
 import aam.netstat.internal.ui.common.StateBanner
 import aam.netstat.internal.ui.common.TogglePill
 import aam.netstat.internal.ui.common.formatSize
@@ -27,19 +28,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -65,51 +78,68 @@ internal fun MockEditorScreen(
         onBack = onBack,
         loading = form == null,
         actions = {
-            TextButton(
-                enabled = form != null,
-                onClick = {
-                    if (!viewModel.save()) {
-                        snackbar.show("Some fields need correcting", showCheck = false)
-                    } else {
-                        if (viewModel.isActive) snackbar.show("Mock saved") else snackbar.show(
-                            message = "Saved, but mocks are switched off",
-                            actionLabel = "Turn on",
-                            showCheck = false,
-                            onAction = viewModel::activate,
-                        )
-                        onBack()
-                    }
-                },
-            ) { Text("Save", style = NetstatType.Action.copy(fontSize = 14.sp, color = NetstatColors.Accent)) }
+            // In the open rather than alone in a menu: it asks before it deletes.
             if (!viewModel.isNew) {
-                NetstatOverflowAction { dismiss ->
-                    NetstatMenuItem(
-                        text = "Delete",
-                        icon = Icons.Default.Delete,
-                        destructive = true,
-                        onClick = { dismiss(); viewModel.confirmDelete = true },
-                    )
+                IconButton(onClick = { viewModel.confirmDelete = true }) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Delete mock", tint = NetstatColors.TextSecondary)
                 }
             }
         },
+        snackbarModifier = Modifier.padding(bottom = 84.dp),
     ) { innerPadding ->
         if (form != null) {
-            NetstatCardColumn(Modifier.padding(innerPadding).imePadding()) {
-                viewModel.notices.forEach { StateBanner(BannerTone.Warning, title = it.title, subtitle = it.text) }
-                MockFormCards(form, if (viewModel.submitted) form.errors() else emptyMap(), viewModel::edit)
+            // Padded here, not in the column, so that Save keeps clear of a cutout at the side too.
+            Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
+                NetstatCardColumn(Modifier.imePadding().padding(bottom = if (typingOverFab()) NetstatFabReach else 0.dp)) {
+                    viewModel.notices.forEach { StateBanner(BannerTone.Warning, title = it.title, subtitle = it.text, icon = Icons.Outlined.WarningAmber) }
+                    MockFormCards(form, if (viewModel.submitted) form.errors() else emptyMap(), viewModel::edit)
+                    Spacer(Modifier.height(NetstatFabRoom))
+                }
+                NetstatFab(
+                    Icons.Default.Save,
+                    "Save",
+                    onClick = {
+                        if (!viewModel.save()) {
+                            snackbar.show("Some fields need correcting", showCheck = false)
+                        } else {
+                            if (viewModel.isActive) snackbar.show("Mock saved") else snackbar.show(
+                                message = "Saved, but mocks are switched off",
+                                actionLabel = "Turn on",
+                                showCheck = false,
+                                onAction = viewModel::activate,
+                            )
+                            onBack()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    showLabel = true,
+                )
             }
         }
     }
     if (viewModel.confirmDelete) {
-        NetstatConfirmDialog(
-            title = "Delete this mock?",
-            message = "Calls it caught will go to the server again. To stop it for a while, switch it off instead.",
-            confirmLabel = "Delete",
-            onConfirm = { viewModel.delete(); onBack() },
-            onDismiss = { viewModel.confirmDelete = false },
-        )
+        DeleteMockDialog(onConfirm = { viewModel.delete(); onBack() }, onDismiss = { viewModel.confirmDelete = false })
     }
 }
+
+@Composable
+internal fun DeleteMockDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) = NetstatConfirmDialog(
+    title = "Delete this mock?",
+    message = "Calls it caught will go to the server again. To stop it for a while, switch it off instead.",
+    confirmLabel = "Delete",
+    onConfirm = onConfirm,
+    onDismiss = onDismiss,
+)
+
+/**
+ * The keyboard is up in a window with room to spare for the button. In one without, a phone on its
+ * side, the form needs every line, and the button covers only the end of a wide field.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun typingOverFab(): Boolean =
+    WindowInsets.isImeVisible &&
+        with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } >= 480.dp
 
 private val METHODS = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
 

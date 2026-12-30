@@ -21,6 +21,8 @@ import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.Pill
 import aam.netstat.internal.ui.common.StatCell
 import aam.netstat.internal.ui.common.StateBanner
+import aam.netstat.internal.ui.common.Verdict
+import aam.netstat.internal.ui.common.VerdictBanner
 import aam.netstat.internal.ui.common.formatSize
 import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.scrollEdge
@@ -379,18 +381,20 @@ private fun ConnectedContent(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (failure != null) {
-                StateBanner(
-                    tone = BannerTone.Error,
-                    icon = Icons.Default.Warning,
+                val detail = wsFailureDetailLines(
+                    closeCode,
+                    closeReason,
+                    failure.errorType,
+                    failure.errorMessage,
+                    words.isWebSocket,
+                ).joinToString("\n")
+                VerdictBanner(
+                    Verdict.Failed,
                     title = "Connection failed",
                     subtitle = if (words.isWebSocket) "Dropped after the handshake completed" else "Dropped after it opened",
-                    detailLines = wsFailureDetailLines(
-                        closeCode,
-                        closeReason,
-                        failure.errorType,
-                        failure.errorMessage,
-                        words.isWebSocket,
-                    ),
+                    icon = Icons.Default.Warning,
+                    detail = detail,
+                    copyText = detail,
                 )
             }
             // The recorder's budget was exceeded: the list below is not everything that was sent.
@@ -729,19 +733,20 @@ private fun FailedContent(
     tags: List<String> = emptyList(),
     onAddTag: () -> Unit = {},
 ) {
-    val detailLines = wsFailureDetailLines(closeCode, closeReason, errorType, errorMessage, words.isWebSocket)
+    val detail = wsFailureDetailLines(closeCode, closeReason, errorType, errorMessage, words.isWebSocket).joinToString("\n")
 
     val scroll = rememberScrollState()
     Column(
         modifier = modifier.scrollEdge(scroll).verticalScroll(scroll).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        StateBanner(
-            tone = BannerTone.Error,
-            icon = Icons.Default.Warning,
+        VerdictBanner(
+            Verdict.Failed,
             title = "Connection failed",
             subtitle = if (words.isWebSocket) "Closed before the handshake completed" else "Failed before it opened",
-            detailLines = detailLines,
+            icon = Icons.Default.Warning,
+            detail = detail,
+            copyText = detail,
         )
         WsLifecycleCard {
             if (words.isWebSocket) {

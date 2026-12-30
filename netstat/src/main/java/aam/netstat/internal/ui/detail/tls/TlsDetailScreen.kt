@@ -1,17 +1,13 @@
 package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.ui.common.BannerTone
-import aam.netstat.internal.ui.common.CardInset
-import aam.netstat.internal.ui.common.IconTile
-import aam.netstat.internal.ui.common.IconTileSize
 import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatFieldGroupCard
 import aam.netstat.internal.ui.common.NetstatRowsCard
-import aam.netstat.internal.ui.common.StateBanner
+import aam.netstat.internal.ui.common.Verdict
+import aam.netstat.internal.ui.common.VerdictBanner
 import aam.netstat.internal.ui.common.formatAlpn
-import aam.netstat.internal.ui.common.netstatCardSurface
 import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
@@ -30,8 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
@@ -45,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
@@ -98,20 +91,20 @@ internal fun TlsDetailScreen(
             else -> NetstatCardColumn(innerPadding = innerPadding) {
                 when (status) {
                     TlsStatus.Secure -> SecureHeroCard(tlsVersion, response?.httpProtocol, cipherSuite, leaf)
-                    TlsStatus.Weak -> StateBanner(
-                        tone = BannerTone.Warning,
+                    TlsStatus.Weak -> VerdictBanner(
+                        Verdict.Doubtful,
                         title = "Weak configuration",
                         subtitle = TlsAnalyzer.weaknessSummary(tlsVersion, cipherSuite),
                         icon = Icons.Outlined.WarningAmber,
                     )
-                    TlsStatus.Expiring -> StateBanner(
-                        tone = BannerTone.Warning,
+                    TlsStatus.Expiring -> VerdictBanner(
+                        Verdict.Doubtful,
                         title = "Expires soon",
                         subtitle = "Renew before requests start failing",
                         icon = Icons.Outlined.GppMaybe,
                     )
-                    TlsStatus.Expired -> StateBanner(
-                        tone = BannerTone.Error,
+                    TlsStatus.Expired -> VerdictBanner(
+                        Verdict.Failed,
                         title = "Certificate expired",
                         subtitle = "Connections to this host are no longer trusted",
                         icon = Icons.Outlined.GppMaybe,
@@ -132,7 +125,7 @@ internal fun TlsDetailScreen(
     }
 }
 
-/** The green hero of 1j: gradient card, 44dp shield tile and the 2x2 handshake grid. */
+/** The green hero of 1j: the verdict with the 2x2 handshake grid in it. */
 @Composable
 private fun SecureHeroCard(
     tlsVersion: String?,
@@ -141,24 +134,13 @@ private fun SecureHeroCard(
     leaf: CertificateInfo?,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .netstatCardSurface(Brush.linearGradient(listOf(NetstatColors.SecureContainer, NetstatColors.SecureCell)))
-            .padding(CardInset),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    VerdictBanner(
+        Verdict.Good,
+        title = "Connection is secure",
+        subtitle = "Verified certificate · no issues found",
+        icon = Icons.Outlined.VerifiedUser,
+        modifier = modifier,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(Icons.Outlined.VerifiedUser, tint = NetstatColors.OnSecureFill, background = NetstatColors.SecureFill, size = IconTileSize.Hero)
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text("Connection is secure", style = NetstatType.BannerTitle.copy(color = NetstatColors.SecureDark))
-                Text(
-                    "Verified certificate · no issues found",
-                    style = NetstatType.BannerSubtitle.copy(color = NetstatColors.SecureMid),
-                )
-            }
-        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -346,8 +328,8 @@ private fun SecureHeroCardPreview() {
 private fun WeakConfigurationPreview() {
     NetstatTheme {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StateBanner(
-                tone = BannerTone.Warning,
+            VerdictBanner(
+                Verdict.Doubtful,
                 title = "Weak configuration",
                 subtitle = TlsAnalyzer.weaknessSummary("TLSv1", "TLS_RSA_WITH_AES_128_CBC_SHA"),
                 icon = Icons.Outlined.WarningAmber,
@@ -362,8 +344,8 @@ private fun WeakConfigurationPreview() {
 private fun ExpiringCertificatePreview() {
     NetstatTheme {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StateBanner(
-                tone = BannerTone.Warning,
+            VerdictBanner(
+                Verdict.Doubtful,
                 title = "Expires soon",
                 subtitle = "Renew before requests start failing",
                 icon = Icons.Outlined.GppMaybe,
@@ -386,8 +368,8 @@ private fun ExpiringCertificatePreview() {
 private fun ExpiredCertificatePreview() {
     NetstatTheme {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            StateBanner(
-                tone = BannerTone.Error,
+            VerdictBanner(
+                Verdict.Failed,
                 title = "Certificate expired",
                 subtitle = "Connections to this host are no longer trusted",
                 icon = Icons.Outlined.GppMaybe,

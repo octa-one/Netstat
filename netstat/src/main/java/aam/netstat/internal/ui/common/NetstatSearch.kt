@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
@@ -149,6 +151,46 @@ private fun SearchMorph(
     }
 }
 
+/**
+ * A screen's one main action, where the search button is on the others: same corner, height and look.
+ * [showLabel] says it in words too, for the button a form must not be left without: Save.
+ *
+ * What scrolls under it ends with [NetstatFabRoom], so that nothing stays covered.
+ */
+@Composable
+internal fun NetstatFab(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showLabel: Boolean = false,
+) {
+    Row(
+        modifier = modifier
+            .aboveSystemBottom()
+            .padding(end = FabEndInset, bottom = FabBottomInset)
+            .shadow(6.dp, NetstatShapes.Floating)
+            .clip(NetstatShapes.Floating)
+            .background(NetstatColors.AccentFill)
+            .clickable(role = Role.Button, onClick = debounced(onClick))
+            .height(FabSize)
+            .padding(start = 16.dp, end = if (showLabel) 20.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = label.takeUnless { showLabel },
+            tint = NetstatColors.OnAccentFill,
+            modifier = Modifier.size(24.dp),
+        )
+        if (showLabel) Text(label, style = NetstatType.Action.copy(fontSize = 15.sp, color = NetstatColors.OnAccentFill))
+    }
+}
+
+/** Ends a [NetstatCardColumn] under a [NetstatFab]; the column's own end is the rest of the height. */
+internal val NetstatFabRoom = 46.dp
+
 @Composable
 internal fun NetstatSearchBar(
     query: String,
@@ -230,6 +272,12 @@ private val FabSize = 56.dp
 private val SearchCardInset = 12.dp
 private val FabEndInset = 16.dp
 private val FabBottomInset = 20.dp
+
+/**
+ * What a [NetstatFab] takes of the bottom, with a gap above it. A form ends its viewport this much
+ * higher while the keyboard is up, or the button would lie on the field being typed in.
+ */
+internal val NetstatFabReach = FabBottomInset + FabSize + 8.dp
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable

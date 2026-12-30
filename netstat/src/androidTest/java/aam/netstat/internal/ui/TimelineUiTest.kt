@@ -6,6 +6,7 @@ import aam.netstat.api.NetstatConnection
 import aam.netstat.api.NetstatRequest
 import aam.netstat.api.NetstatResponse
 import aam.netstat.internal.NetstatDelegateImpl
+import aam.netstat.internal.mock.MockRule
 import aam.netstat.internal.mock.condition
 import aam.netstat.internal.ui.list.ListStatHeader
 import aam.netstat.internal.ui.list.requestStat
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -72,6 +74,7 @@ class TimelineUiTest {
         scenario?.close()
         val mocks = NetstatDelegateImpl.component.mocks()
         mocks.state.value.rules.forEach { mocks.delete(it.id) }
+        mocks.setActive(true)
     }
 
     @Test
@@ -89,8 +92,14 @@ class TimelineUiTest {
 
         waitFor(text("New mock"))
         waitFor(text("api.example.com"))
-        compose.onNode(text("Save")).performClick()
+        // Twice, as an impatient finger does: one rule, and one page back.
+        compose.onNode(text("Save")).performTouchInput {
+            click()
+            advanceEventTime(80)
+            click()
+        }
         waitFor(text("New mock"), present = false)
+        waitFor(text("Request URL", substring = true) or text("REQUEST URL"))
 
         val rule = NetstatDelegateImpl.component.mocks().state.value.rules.single()
         assertEquals("GET api.example.com/mock-me", rule.condition())
@@ -102,7 +111,31 @@ class TimelineUiTest {
         waitFor(text("1 mock is on"))
         compose.onNode(text("1 mock is on")).performClick()
         waitFor(text("Use mocks"))
-        waitFor(text("GET api.example.com/mock-me"))
+        waitFor(text("/mock-me"))
+
+        compose.onNode(hasContentDescription("Back")).performClick()
+        waitFor(text("Turn off"))
+        compose.onNode(text("Turn off")).performClick()
+        waitFor(text("1 mock is on"), present = false)
+        assertEquals("the rule itself stays", 1, NetstatDelegateImpl.component.mocks().state.value.rules.size)
+    }
+
+    @Test
+    fun aLongPressDeletesAMock() {
+        request("/anything")
+        NetstatDelegateImpl.component.mocks().save(MockRule("1", "api.example.com", path = "/gone", code = 503))
+        launch()
+
+        waitFor(text("1 mock is on"))
+        compose.onNode(text("1 mock is on")).performClick()
+        waitFor(text("/gone"))
+        compose.onNode(text("/gone")).performTouchInput { longClick() }
+        waitFor(text("Delete"))
+        compose.onNode(text("Delete")).performClick()
+        waitFor(text("Delete this mock?"))
+        compose.onNode(text("Delete")).performClick()
+        waitFor(text("No mocks yet"))
+        assertEquals(emptyList<MockRule>(), NetstatDelegateImpl.component.mocks().state.value.rules)
     }
 
     @Test

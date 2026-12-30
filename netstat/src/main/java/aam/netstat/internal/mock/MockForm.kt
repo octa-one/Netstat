@@ -1,5 +1,6 @@
 package aam.netstat.internal.mock
 
+import aam.netstat.internal.ui.common.formatDuration
 import aam.netstat.internal.ui.common.formatSize
 
 internal enum class MockAction(val label: String) { Respond("Respond"), Fail("Fail"), Delay("Only delay") }
@@ -94,21 +95,42 @@ internal fun repeatableHeaders(headers: List<Pair<String, String>>): List<Pair<S
 internal fun headerText(headers: List<Pair<String, String>>): String =
     headers.joinToString("\n") { (name, value) -> "$name: $value" }
 
-/** The rule's two lines in the list: what it catches, and what it does. */
+/** What the rule catches, in one line. */
 internal fun MockRule.condition(): String =
     listOfNotNull(method, host + (path ?: if (host == "*") "" else "/*")).joinToString(" ")
 
-internal fun MockRule.effect(): String = listOfNotNull(
-    when {
-        code != null -> listOfNotNull(
-            "$code $reason".trim(),
-            body.takeIf { it.isNotEmpty() }?.let { formatSize(it.toByteArray().size.toLong()) },
-        ).joinToString(" · ")
-        failure != null -> MockFailure.of(failure)?.label ?: failure
-        else -> null
-    },
-    delayMs.takeIf { it > 0 }?.let { "after $it ms" },
-).joinToString(" · ")
+/** What fills the slots of a rule's card: the call it catches, named as on the main list, and the answer. */
+internal data class RuleLook(
+    /** The method, "GQL" for a rule about one operation, or "ANY". */
+    val type: String,
+    /** What the call gets: a status code or a failure; null when the server still answers it. */
+    val answer: String?,
+    /** The answer's size and how long it is held. */
+    val facts: String,
+    val title: String,
+    /** The host; a GraphQL rule's title does not say the path, so it is here. */
+    val place: String,
+)
+
+internal fun MockRule.look(): RuleLook {
+    val everyHost = host == "*"
+    val hostWord = if (everyHost) "any host" else host
+    return RuleLook(
+        type = if (operation != null) "GQL" else method ?: "ANY",
+        answer = code?.toString() ?: failure?.let { MockFailure.of(it)?.label ?: it },
+        facts = listOfNotNull(
+            body.takeIf { code != null && it.isNotEmpty() }?.let { formatSize(it.toByteArray().size.toLong()) },
+            delayMs.takeIf { it > 0 }?.let { "after " + formatDuration(it) },
+        ).joinToString(" · "),
+        title = operation ?: path ?: if (everyHost) "Every call" else host,
+        place = when {
+            operation != null -> listOfNotNull(method, if (everyHost && path != null) "$path, $hostWord" else hostWord + path.orEmpty()).joinToString(" ")
+            path != null -> hostWord
+            everyHost -> hostWord
+            else -> "any path"
+        },
+    )
+}
 
 /**
  * [json] with a line per field, for editing by hand. Only white space changes: parsing and writing it

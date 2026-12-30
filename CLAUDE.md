@@ -97,7 +97,9 @@ Rules made on the device answer a call, fail it or delay it (`internal/mock`, `N
 - Rules and their bodies live in `filesDir/netstat_mocks.json`, apart from the capture, so Clear all, the storage cap and the orphan sweep cannot reach them. They are read once per process: a change reaches other processes at their next start.
 - A mock made from a captured call says what it could not carry over (`MockEditorViewModel.fromCall`): cut bodies, redacted values, binary bodies, a failure no `MockFailure` repeats (`MockFailure.like`). A body past `MAX_EDITABLE_CHARS` is sent as it is but not put in a text field.
 
-`MocksTest` (JVM) pins matching and the form, `CaptureAccuracyTest` the interceptor, `TimelineUiTest.aCapturedCallBecomesAMock` the way through the UI.
+- A rule's card reads as the card of the call it catches on the main list (chips, a Roboto title, the host quiet; styles shared in `ui/common/EntryCard.kt`), then as what the call gets: "GET → 503". Its words are `MockRule.look()`. As one mono line with the method, host and path it read as code, and nothing in it stood out.
+
+`MocksTest` (JVM) pins matching, the form and those words, `CaptureAccuracyTest` the interceptor, `TimelineUiTest.aCapturedCallBecomesAMock` the way through the UI.
 
 ### Storage
 
@@ -210,6 +212,24 @@ The three timing cards share one layout, `TimingCard` in `ui/detail/TimingCards.
 `bodyPreviewLine`: the stored preview is always decoded as text, so a binary one is only said to be
 "Binary data", in Roboto, because in mono it would read as the body.
 
+**Banners** are two components in `ui/common/StateBanner.kt`; a screen never builds its own.
+- `VerdictBanner` says how the thing a screen is about turned out ("Request failed", "Connection failed", "Connection is
+  secure", "Expires soon"): large, with a gradient and a solid tile, at most one per screen. What was captured about it goes
+  in `detail` (mono), and `copyText` adds the copy button.
+- `StateBanner` says something *about* the screen: how to read it (Mocked, Interrupted, messages not recorded) or what is
+  switched on. Flat, a pale tile, at most one button (`BannerAction`), which acts on what the banner says, or a switch
+  (`BannerToggle`): the Mocks screen's "Use mocks", which as a plain card looked like the first of the rules under it.
+- Amber: what you see is not the whole or the real picture. Red: it failed. Green: it is fine. Grey: a fact.
+- Always an icon; the dot is only for a connection's state. Text is a sentence in Roboto, mono only for captured data.
+- The two over the list (`ui/list/ModeBanners.kt`: capture paused, mocks on) are amber and each has the button that ends it.
+  They were two designs, one of them grey, which read as another row. "Turn off" keeps the rules; a tap on the rest opens them.
+
+`BodyNoticeBanner`, the strip inside a body card, is part of that card and not one of these.
+
+**A screen's main action** floats in the bottom right corner, where the search button is: `NetstatFab` (New mock; Save, with
+its word, so that it is seen), with `NetstatFabRoom` ending what scrolls under it, and a form's viewport ended above it (`NetstatFabReach`) while the keyboard is up, or it lies on the field being typed in. The box that holds it is padded by the scaffold's insets, so that it clears a cutout at the side. Not in the app bar, where it was overlooked, and not in a
+bar across the bottom, which no other screen has. A lone destructive action is an icon in the app bar that asks first.
+
 **Scroll edge.** Content that scrolls under something fixed (an app bar, the filter chips, a sheet's
 title, a pinned card) puts `Modifier.scrollEdge(state)` (`ui/common/ScrollEdge.kt`) on its viewport,
 before `verticalScroll`: a hairline that appears only once something is above it. `NetstatCardColumn`
@@ -222,6 +242,12 @@ trims a one-line text, so rows came out lower than the lines of a row that wraps
 **Catching around suspending code** goes through `runSuspendCatching` (`internal/util`), which rethrows a
 cancellation; plain `runCatching` swallows it and the cancelled coroutine carries on. Use
 `runCatching` only where nothing inside suspends (parsing, host callbacks, file handles).
+
+**A tap counts once.** Two guards, for two kinds of button. One that opens or closes a page goes through
+`navController.from(entry)` in `NetstatNavHost`, which does nothing once that page is no longer on top: a page
+sliding out can still be tapped, and the second tap opened another page or closed the one underneath. One that
+does something (save, delete, copy, undo) wraps its `onClick` in `debounced` (`ui/common/Debounce.kt`), as the
+shared buttons do. Switches, pills, "next match" and menu items are not debounced: they are tapped quickly on purpose.
 
 **Page transitions** (`NetstatNavHost`). One page pushes the other out, both opaque, over a painted
 background; a crossfade showed two half-transparent pages and the host's window behind them. Opening

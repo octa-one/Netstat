@@ -7,11 +7,17 @@ import aam.netstat.internal.data.db.SearchMatch
 import aam.netstat.internal.data.db.TransactionKind
 import aam.netstat.internal.data.db.isShown
 import aam.netstat.internal.data.db.payloadMatch
+import aam.netstat.internal.ui.common.CARD_PADDING
+import aam.netstat.internal.ui.common.LINE_GAP
+import aam.netstat.internal.ui.common.MARK_PADDING
+import aam.netstat.internal.ui.common.MARK_SIZE
 import aam.netstat.internal.ui.common.NetstatCard
 import aam.netstat.internal.ui.common.NetstatMenu
 import aam.netstat.internal.ui.common.NetstatMenuItem
 import aam.netstat.internal.ui.common.OutlineChip
 import aam.netstat.internal.ui.common.Pill
+import aam.netstat.internal.ui.common.entryQuietStyle
+import aam.netstat.internal.ui.common.entryTitleStyle
 import aam.netstat.internal.ui.common.formatDuration
 import aam.netstat.internal.ui.common.formatElapsed
 import aam.netstat.internal.ui.common.isSentFrame
@@ -60,7 +66,6 @@ import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -193,7 +198,7 @@ private fun TransactionCard(
                     text = highlightText(
                         AnnotatedString(title), searchQuery.takeIf { look.titleIsSearched }, hitTint,
                     ),
-                    style = titleStyle().let {
+                    style = entryTitleStyle().let {
                         if (look.titleMuted) it.copy(color = NetstatColors.TextTertiary) else it
                     },
                     // A path wraps rather than losing its end, which tells two requests to one API apart.
@@ -205,7 +210,7 @@ private fun TransactionCard(
         }
         // What happened, right under the title: on a busy connection it is all that differs.
         if (message.isNotEmpty()) {
-            Spacer(Modifier.height(if (untitled) 8.dp else 4.dp))
+            Spacer(Modifier.height(if (untitled) 8.dp else LINE_GAP))
             Text(
                 text = highlightText(message, searchQuery, hitTint),
                 style = NetstatType.Body.copy(
@@ -220,7 +225,7 @@ private fun TransactionCard(
             SearchMatchLine(it, searchQuery, hitTint)
         }
         if (!hasFooter) return@NetstatCard
-        Spacer(Modifier.height(if (message.isEmpty() && hit == null) 2.dp else 8.dp))
+        Spacer(Modifier.height(if (hit == null) LINE_GAP else 6.dp))
         if (look.place.isNotEmpty()) {
             // A message is never found by its connection's address, so nothing is marked there.
             FooterLine(summary, look.place, searchQuery.takeIf { !summary.isFrame }, endsWithClock = look.tags.isEmpty())
@@ -238,7 +243,7 @@ private fun FooterLine(summary: FeedRow, text: String, searchQuery: String?, end
     LineWithClock(summary, endsWithClock) {
         Text(
             text = highlightText(AnnotatedString(text), searchQuery, NetstatColors.SearchHighlight),
-            style = quietStyle(),
+            style = entryQuietStyle(),
             maxLines = FOOTER_LINES,
             overflow = TextOverflow.Ellipsis,
             modifier = it,
@@ -275,7 +280,7 @@ private fun LineWithClock(summary: FeedRow, endsWithClock: Boolean, text: @Compo
 private fun ClockText(summary: FeedRow, modifier: Modifier) {
     Text(
         CLOCK_FORMAT.format(Instant.ofEpochMilli(summary.timestamp)),
-        style = quietStyle(),
+        style = entryQuietStyle(),
         maxLines = 1,
         modifier = modifier,
     )
@@ -286,13 +291,6 @@ private const val TITLE_LINES = 3
 
 /** An address beside the time has little room on a narrow phone, so it takes a second line. */
 private const val FOOTER_LINES = 2
-
-/** The type and the status are one kind of chip, so the two corners balance. */
-private val MARK_SIZE = 11.5.sp
-private val MARK_PADDING = 7.dp
-
-/** From the card's edge to its text. A chip's box is nearer by its own padding, on the side and above alike. */
-private val CARD_PADDING = 16.dp
 
 /** The empty margin inside the arrow's own box. */
 private val ARROW_INSET = 3.dp
@@ -330,7 +328,7 @@ private fun messageLine(look: RowLook): AnnotatedString {
 private fun FactsText(summary: FeedRow, look: RowLook, modifier: Modifier) {
     Text(
         listOfNotNull(look.facts.ifEmpty { null }, age(summary)).joinToString(" · "),
-        style = quietStyle(),
+        style = entryQuietStyle(),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier,
@@ -353,16 +351,6 @@ private fun age(summary: FeedRow): String? {
     val elapsed = formatElapsed((now - summary.timestamp).coerceAtLeast(0L))
     return if (summary.isPending) elapsed else "$elapsed open"
 }
-
-@Composable
-@ReadOnlyComposable
-private fun titleStyle(): TextStyle = NetstatType.CardTitle.copy(fontSize = 16.sp, lineHeight = 21.sp)
-
-/** Everything that is not the title or the message, with digits of one width. */
-@Composable
-@ReadOnlyComposable
-private fun quietStyle(): TextStyle =
-    NetstatType.Body.copy(fontSize = 13.sp, color = NetstatColors.TextTertiary, fontFeatureSettings = "tnum")
 
 @Composable
 @ReadOnlyComposable

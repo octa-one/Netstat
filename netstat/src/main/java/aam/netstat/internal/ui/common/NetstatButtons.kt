@@ -49,7 +49,7 @@ internal fun NetstatFilledButton(
             .height(height)
             .clip(RoundedCornerShape(radius))
             .background(if (enabled) NetstatColors.AccentFill else NetstatColors.Divider)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, onClick = debounced(onClick))
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -76,7 +76,7 @@ internal fun NetstatTonalButton(
             .height(height)
             .clip(RoundedCornerShape(radius))
             .background(NetstatColors.Card)
-            .clickable(onClick = onClick)
+            .clickable(onClick = debounced(onClick))
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -102,7 +102,7 @@ internal fun NetstatTonalIconButton(
             .size(size)
             .clip(RoundedCornerShape(radius))
             .background(NetstatColors.Card)
-            .clickable(onClick = onClick),
+            .clickable(onClick = debounced(onClick)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

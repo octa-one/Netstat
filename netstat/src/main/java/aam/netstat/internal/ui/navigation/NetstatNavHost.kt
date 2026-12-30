@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -76,10 +77,10 @@ internal fun NetstatNavHost(
                 .getStateFlow(MUTED_ID, 0L)
                 .collectAsState()
             TransactionListScreen(
-                onTransactionClick = { id -> navController.navigate("detail/$id") },
-                onConnectionClick = { id -> navController.navigate("connection/$id") },
-                onFrameClick = { frameId -> navController.navigate("frame/$frameId") },
-                onMocks = { navController.navigate("mocks") },
+                onTransactionClick = { id -> navController.from(entry) { navigate("detail/$id") } },
+                onConnectionClick = { id -> navController.from(entry) { navigate("connection/$id") } },
+                onFrameClick = { frameId -> navController.from(entry) { navigate("frame/$frameId") } },
+                onMocks = { navController.from(entry) { navigate("mocks") } },
                 requestClearAll = requestClearAll,
                 onClearAllRequestHandled = onClearAllRequestHandled,
                 launchPreset = launchPreset,
@@ -109,19 +110,19 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             TransactionDetailScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
-                onNavigateToCookies = { txId -> navController.navigate("cookies/$txId") },
-                onNavigateToBody = { type -> navController.navigate("detail/$id/body/$type") },
-                onNavigateToTls = { navController.navigate("detail/$id/tls") },
-                onNavigateToQueryParams = { navController.navigate("detail/$id/query-params") },
-                onMock = { navController.navigate("mock?from=$id") },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onNavigateToCookies = { txId -> navController.from(backStackEntry) { navigate("cookies/$txId") } },
+                onNavigateToBody = { type -> navController.from(backStackEntry) { navigate("detail/$id/body/$type") } },
+                onNavigateToTls = { navController.from(backStackEntry) { navigate("detail/$id/tls") } },
+                onNavigateToQueryParams = { navController.from(backStackEntry) { navigate("detail/$id/query-params") } },
+                onMock = { navController.from(backStackEntry) { navigate("mock?from=$id") } },
             )
         }
-        composable("mocks") {
+        composable("mocks") { backStackEntry ->
             MocksScreen(
-                onBack = { navController.popBackStack() },
-                onOpen = { ruleId -> navController.navigate("mock?rule=$ruleId") },
-                onAdd = { navController.navigate("mock") },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onOpen = { ruleId -> navController.from(backStackEntry) { navigate("mock?rule=$ruleId") } },
+                onAdd = { navController.from(backStackEntry) { navigate("mock") } },
             )
         }
         // An existing rule, a new one filled in from a captured call, or, with neither, an empty one.
@@ -135,7 +136,7 @@ internal fun NetstatNavHost(
             MockEditorScreen(
                 ruleId = backStackEntry.arguments?.getString("rule"),
                 transactionId = backStackEntry.arguments?.getLong("from")?.takeIf { it != 0L },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
             )
         }
         composable(
@@ -150,7 +151,7 @@ internal fun NetstatNavHost(
             BodyDetailScreen(
                 transactionId = id,
                 type = type,
-                onBack = { navController.popBackStack() },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
             )
         }
         composable(
@@ -160,8 +161,8 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             TlsDetailScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
-                onCertificateClick = { index -> navController.navigate("detail/$id/tls/cert/$index") },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onCertificateClick = { index -> navController.from(backStackEntry) { navigate("detail/$id/tls/cert/$index") } },
             )
         }
         composable(
@@ -176,7 +177,7 @@ internal fun NetstatNavHost(
             CertificateDetailScreen(
                 transactionId = id,
                 chainIndex = index,
-                onBack = { navController.popBackStack() },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
             )
         }
         composable(
@@ -186,7 +187,7 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             QueryParamsScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
             )
         }
         composable(
@@ -196,20 +197,20 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             ConnectionScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
-                onFrameClick = { frameId -> navController.navigate("frame/$frameId") },
-                onViewFrames = { txId, name, protocol -> navController.scopeListToConnection(txId, name, protocol = protocol) },
-                onViewAnalytics = { txId -> navController.navigate("connection/$txId/analytics") },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onFrameClick = { frameId -> navController.from(backStackEntry) { navigate("frame/$frameId") } },
+                onViewFrames = { txId, name, protocol -> navController.from(backStackEntry) { scopeListToConnection(txId, name, protocol = protocol) } },
+                onViewAnalytics = { txId -> navController.from(backStackEntry) { navigate("connection/$txId/analytics") } },
                 // The handshake's TLS is stored as a response like any other, so the HTTP screen
                 // reads it unchanged.
-                onNavigateToTls = { txId -> navController.navigate("detail/$txId/tls") },
+                onNavigateToTls = { txId -> navController.from(backStackEntry) { navigate("detail/$txId/tls") } },
                 onDeleted = {
                     // Back to the list, not one step: the socket screen may have been opened from
                     // one of its frames. The list leaves a scope on the deleted socket itself.
                     navController.getBackStackEntry("list").savedStateHandle[DELETED_ID] = id
-                    navController.popBackStack("list", inclusive = false)
+                    navController.from(backStackEntry) { popBackStack("list", inclusive = false) }
                 },
-                onMuteMessages = { txId, key -> navController.muteInList(txId, key) },
+                onMuteMessages = { txId, key -> navController.from(backStackEntry) { muteInList(txId, key) } },
             )
         }
         composable(
@@ -219,8 +220,8 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             WebSocketAnalyticsScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
-                onViewFrames = { txId, name, protocol -> navController.scopeListToConnection(txId, name, protocol = protocol) },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onViewFrames = { txId, name, protocol -> navController.from(backStackEntry) { scopeListToConnection(txId, name, protocol = protocol) } },
             )
         }
         composable(
@@ -230,8 +231,8 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             WebSocketFrameDetailScreen(
                 frameId = id,
-                onBack = { navController.popBackStack() },
-                onNavigateToConnection = { txId -> navController.navigate("connection/$txId") },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
+                onNavigateToConnection = { txId -> navController.from(backStackEntry) { navigate("connection/$txId") } },
             )
         }
         composable(
@@ -241,11 +242,19 @@ internal fun NetstatNavHost(
             val id = backStackEntry.arguments?.getLong("id") ?: return@composable
             CookieViewerScreen(
                 transactionId = id,
-                onBack = { navController.popBackStack() },
+                onBack = { navController.from(backStackEntry) { popBackStack() } },
             )
         }
     }
 }
+}
+
+/**
+ * Leaves [page], unless that has been done: a page sliding out can still be tapped, and a second tap
+ * would open another page or close the one underneath. A page just opened can be left at once.
+ */
+private inline fun NavHostController.from(page: NavBackStackEntry, go: NavHostController.() -> Unit) {
+    if (currentBackStackEntry?.id == page.id) go()
 }
 
 /**

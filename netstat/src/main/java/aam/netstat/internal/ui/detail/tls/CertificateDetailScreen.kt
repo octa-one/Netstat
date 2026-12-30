@@ -1,11 +1,11 @@
 package aam.netstat.internal.ui.detail.tls
 
 import aam.netstat.internal.di.transactionDetailFactory
-import aam.netstat.internal.ui.common.BannerTone
 import aam.netstat.internal.ui.common.NetstatCardColumn
 import aam.netstat.internal.ui.common.NetstatDetailScaffold
 import aam.netstat.internal.ui.common.NetstatFieldGroupCard
-import aam.netstat.internal.ui.common.StateBanner
+import aam.netstat.internal.ui.common.Verdict
+import aam.netstat.internal.ui.common.VerdictBanner
 import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.detail.TransactionDetailViewModel
 import aam.netstat.internal.ui.theme.NetstatColors
@@ -88,11 +88,11 @@ private fun CertificateDetailContent(
     val expiringSoon = !expired && validity != null && validity.daysRemaining <= EXPIRING_SOON_DAYS
 
     NetstatCardColumn(modifier = modifier) {
-        StateBanner(
-            tone = when {
-                expired -> BannerTone.Error
-                expiringSoon -> BannerTone.Warning
-                else -> BannerTone.Success
+        VerdictBanner(
+            when {
+                expired -> Verdict.Failed
+                expiringSoon -> Verdict.Doubtful
+                else -> Verdict.Good
             },
             title = when {
                 expired -> "Certificate expired"

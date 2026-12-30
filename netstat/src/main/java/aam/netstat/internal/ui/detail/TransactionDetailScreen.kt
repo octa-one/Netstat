@@ -8,10 +8,8 @@ import aam.netstat.internal.data.db.TransactionTimingEntity
 import aam.netstat.internal.di.transactionDetailFactory
 import aam.netstat.internal.ui.common.BINARY_PREVIEW
 import aam.netstat.internal.ui.common.CardActionPadding
-import aam.netstat.internal.ui.common.CardInset
 import aam.netstat.internal.ui.common.CopyIconInset
 import aam.netstat.internal.ui.common.IconTile
-import aam.netstat.internal.ui.common.IconTileSize
 import aam.netstat.internal.ui.common.Pill
 import aam.netstat.internal.ui.common.StatRow
 import aam.netstat.internal.ui.common.bodyPreviewLine
@@ -32,6 +30,8 @@ import aam.netstat.internal.ui.common.NetstatOverflowAction
 import aam.netstat.internal.ui.common.NetstatSectionCard
 import aam.netstat.internal.ui.common.StatCell
 import aam.netstat.internal.ui.common.StateBanner
+import aam.netstat.internal.ui.common.Verdict
+import aam.netstat.internal.ui.common.VerdictBanner
 import aam.netstat.internal.ui.common.TagChip
 import aam.netstat.internal.ui.common.formatDuration
 import aam.netstat.internal.ui.common.formatHttpProtocol
@@ -69,7 +69,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -88,6 +87,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,7 +110,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -322,16 +321,22 @@ private fun DetailBody(
                 tone = BannerTone.Warning,
                 title = "Interrupted",
                 subtitle = "The app closed while this was still running — capture ends here.",
+                icon = Icons.Outlined.StopCircle,
             )
         }
         if (isFailed) {
             // 1L order: error banner → what-to-check → URL → stat grid → timing
-            ErrorBannerCard(
-                errorType = detail.transaction.errorType,
-                errorMessage = detail.transaction.errorMessage,
-                onCopy = copy::invoke,
+            val errorType = detail.transaction.errorType
+            val errorMessage = detail.transaction.errorMessage
+            VerdictBanner(
+                Verdict.Failed,
+                title = "Request failed",
+                subtitle = ErrorExplanations.summary(errorType),
+                icon = Icons.Default.Warning,
+                detail = errorMessage ?: errorType,
+                copyText = listOfNotNull(errorType, errorMessage).joinToString(": "),
             )
-            WhatToCheckCard(detail.transaction.errorType)
+            WhatToCheckCard(errorType)
             request?.url?.let { url -> RequestUrlCard(url, showCopy = false) }
 
             // Real measured duration of the failed call (the error interceptor records durationMs
@@ -839,51 +844,6 @@ private fun RequestDrillRow(request: HttpRequestEntity?, reqHeaderCount: Int, on
         subtitleMono = bodyPreviewLine(request?.bodyPreview) != BINARY_PREVIEW,
         onClick = onClick,
     )
-}
-
-@Composable
-private fun ErrorBannerCard(errorType: String?, errorMessage: String?, onCopy: (String) -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .netstatCardSurface(Brush.verticalGradient(listOf(NetstatColors.ErrorBannerTop, NetstatColors.ErrorBannerBottom)))
-            .padding(CardInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(Icons.Default.Warning, tint = NetstatColors.OnErrorFill, background = NetstatColors.ErrorFill, size = IconTileSize.Hero)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Request failed", style = NetstatType.BannerTitle.copy(color = NetstatColors.ErrorTitle))
-                Text(ErrorExplanations.summary(errorType), style = NetstatType.BannerSubtitle.copy(color = NetstatColors.OnErrorContainer))
-            }
-            val error = listOfNotNull(errorType, errorMessage).joinToString(": ")
-            if (error.isNotEmpty()) {
-                CopyIconButton(
-                    contentDescription = "Copy error",
-                    onClick = { onCopy(error) },
-                    modifier = Modifier.offset(x = CopyIconInset),
-                    tint = NetstatColors.OnErrorContainer,
-                )
-            }
-        }
-        val detailText = errorMessage ?: errorType
-        if (detailText != null) {
-            Text(
-                detailText,
-                fontFamily = MonoFamily,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = NetstatColors.OnErrorContainer,
-                lineHeight = 19.5.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NetstatColors.InsetVeil)
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
-            )
-        }
-    }
 }
 
 @Composable

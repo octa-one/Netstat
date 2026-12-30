@@ -87,10 +87,13 @@ private fun PaletteSheet(dark: Boolean) {
             Pair_("OnErrorContainer", c.OnErrorContainer, c.ErrorContainer)
             Pair_("ErrorTitle", c.ErrorTitle, c.ErrorRowBg)
             Swatch("ErrorTile", c.ErrorTile)
+            Pair_("OnErrorFill", c.OnErrorFill, c.ErrorHeroTile)
             Swatch("ErrorBlock", c.ErrorBlock)
 
             Group("Warning")
             Pair_("Warning", c.Warning, c.WarningBanner)
+            Pair_("OnWarningFill", c.OnWarningFill, c.WarningFill)
+            Pair_("WarningDark", c.WarningDark, c.WarningBannerTop)
             Pair_("WarningDark", c.WarningDark, c.WarningRowBg)
             Swatch("WarningContainer", c.WarningContainer)
             Swatch("WarningTile", c.WarningTile)

@@ -112,7 +112,9 @@ internal class NetstatPalette(
     val ErrorRowBg: Color,
     /** Icon tile on a pale error card — the 34dp warning tile of 2t/2z. */
     val ErrorTile: Color,
-    /** Mono code block on an error card — the close-code block of 2t. */
+    /** Solid icon tile of a failed verdict; [ErrorFill] would sink into its gradient in the dark theme. */
+    val ErrorHeroTile: Color,
+    /** What could not be read of a pasted preset, in the import sheet. */
     val ErrorBlock: Color,
     val OnErrorContainer: Color,
     val ErrorTitle: Color,
@@ -127,6 +129,9 @@ internal class NetstatPalette(
     val WarningDark: Color,
     val WarningContainer: Color,
     val WarningBanner: Color,
+    val WarningBannerTop: Color,
+    val WarningFill: Color,
+    val OnWarningFill: Color,
     val WarningBar: Color,
     // Search / glyphs
     val SearchHighlight: Color,
@@ -309,6 +314,7 @@ internal val NetstatLightPalette = NetstatPalette(
     ErrorBannerBottom = Color(0xFFFDECEA),
     ErrorRowBg = Color(0xFFFCECE9),
     ErrorTile = Color(0xFFF6C9C1),
+    ErrorHeroTile = Color(0xFFBA1A1A),
     ErrorBlock = Color(0xFFFBE3E0),
     OnErrorContainer = Color(0xFF8C1D18),
     ErrorTitle = Color(0xFF5A0F0F),
@@ -318,6 +324,9 @@ internal val NetstatLightPalette = NetstatPalette(
     WarningDark = Color(0xFF6B4E00),
     WarningContainer = Color(0xFFFBE7C0),
     WarningBanner = Color(0xFFFDF4E3),
+    WarningBannerTop = Color(0xFFFBE6BC),
+    WarningFill = Color(0xFF8A6100),
+    OnWarningFill = Color.White,
     WarningBar = Color(0xFFB8860B),
     SearchHighlight = Color(0xFFFFDF9E),
     BadgeDot = Color(0xFFE5484D),
@@ -401,7 +410,7 @@ internal val NetstatDarkPalette = NetstatPalette(
     OnAccentFill = Color(0xFFAAC7FF),
     ErrorFill = Color(0xFF4E1512),
     OnErrorFill = Color(0xFFFFB4AB),
-    SecureFill = Color(0xFF123524),
+    SecureFill = Color(0xFF1F5A3A),
     OnSecureFill = Color(0xFF7ADFA0),
     RequestBlue = Color(0xFF82AAFF),
     RequestBlueContainer = Color(0xFF22406E),
@@ -423,6 +432,7 @@ internal val NetstatDarkPalette = NetstatPalette(
     ErrorBannerBottom = Color(0xFF2B1512),
     ErrorRowBg = Color(0xFF451310),
     ErrorTile = Color(0xFF6B211C),
+    ErrorHeroTile = Color(0xFF6B211C),
     ErrorBlock = Color(0xFF3A1D19),
     OnErrorContainer = Color(0xFFFFB4AB),
     ErrorTitle = Color(0xFFFFE3DF),
@@ -432,6 +442,9 @@ internal val NetstatDarkPalette = NetstatPalette(
     WarningDark = Color(0xFFE0C08A),
     WarningContainer = Color(0xFF6B4A00),
     WarningBanner = Color(0xFF2E2A20),
+    WarningBannerTop = Color(0xFF43330F),
+    WarningFill = Color(0xFF6B4A00),
+    OnWarningFill = Color(0xFFF0C36A),
     WarningBar = Color(0xFFD8A63C),
     SearchHighlight = Color(0xFF7A5B14),
     // Not lifted like its neighbours: this one is a fill with 9.5sp white text on it, and the

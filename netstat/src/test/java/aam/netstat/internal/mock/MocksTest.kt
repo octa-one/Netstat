@@ -171,4 +171,19 @@ class MocksTest {
         // Cut off mid-way: still every character of it.
         assertEquals("""{"a":[1,"b""", indentJson("""{"a":[1,"b""").filterNot { it.isWhitespace() })
     }
+
+    @Test
+    fun `a rule's card says the call as the list does, and what it gets`() {
+        assertEquals(
+            RuleLook("GET", "200", "5 B · after 1.5 s", "/feed", "h.com"),
+            MockRule("1", "h.com", method = "GET", path = "/feed", code = 200, body = "12345", delayMs = 1500).look(),
+        )
+        assertEquals(
+            RuleLook("GQL", "Timeout", "", "SignIn", "POST /graphql, any host"),
+            MockRule("2", "*", method = "POST", path = "/graphql", operation = "SignIn", failure = "timeout").look(),
+        )
+        // The server answers: there is no answer to show, only the wait.
+        assertEquals(RuleLook("ANY", null, "after 800 ms", "h.com", "any path"), MockRule("3", "h.com", delayMs = 800).look())
+        assertEquals("Every call", MockRule("4", "*", code = 500).look().title)
+    }
 }

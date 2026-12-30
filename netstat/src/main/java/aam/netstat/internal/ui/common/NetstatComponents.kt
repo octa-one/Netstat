@@ -112,7 +112,7 @@ internal fun Modifier.netstatCardSurface(
     shape: Shape = NetstatShapes.Card,
 ): Modifier = clip(shape).background(color)
 
-/** [netstatCardSurface] for the two gradient cards — the secure hero of 1j and the error banner. */
+/** [netstatCardSurface] with a gradient, the look of a [VerdictBanner]. */
 internal fun Modifier.netstatCardSurface(
     brush: Brush,
     shape: Shape = NetstatShapes.Card,
@@ -436,7 +436,7 @@ internal fun CopyIconButton(
     targetSize: Dp = 40.dp,
 ) {
     Box(
-        modifier = modifier.size(targetSize).clip(CircleShape).clickable(onClick = onClick),
+        modifier = modifier.size(targetSize).clip(CircleShape).clickable(onClick = debounced(onClick)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

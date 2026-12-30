@@ -63,7 +63,7 @@ internal class TransactionListViewModel @Inject constructor(
     private val searchHistory: SearchHistoryStore,
     private val captureControl: CaptureControl,
     private val notificationManager: NetstatNotificationManager,
-    mocksController: MocksController,
+    private val mocksController: MocksController,
 ) : ViewModel() {
 
     val mockingEnabled: Boolean = mocksController.enabled
@@ -452,6 +452,9 @@ internal class TransactionListViewModel @Inject constructor(
         searchHistory.clear()
         _recentSearches.value = emptyList()
     }
+
+    /** The rules stay, and the switch on their screen turns them on again. */
+    fun turnOffMocks() = mocksController.setActive(false)
 
     /** Flips capture on/off and re-posts the notification so its action flips too (2p / 2o). */
     fun togglePause() {

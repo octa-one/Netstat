@@ -8,6 +8,7 @@ import aam.netstat.internal.export.decodeText
 import aam.netstat.internal.mock.MockAction
 import aam.netstat.internal.mock.MockFailure
 import aam.netstat.internal.mock.MockForm
+import aam.netstat.internal.mock.MockRule
 import aam.netstat.internal.mock.MockState
 import aam.netstat.internal.mock.MocksController
 import aam.netstat.internal.mock.formOf
@@ -34,6 +35,10 @@ internal class MocksViewModel @Inject constructor(private val controller: MocksC
     val state: StateFlow<MockState> = controller.state
     fun setActive(active: Boolean) = controller.setActive(active)
     fun setEnabled(id: String, enabled: Boolean) = controller.setEnabled(id, enabled)
+    fun delete(id: String) = controller.delete(id)
+
+    /** The rule whose deletion is being asked about. */
+    var deleting: MockRule? by mutableStateOf(null)
 }
 
 /** Something a mock made from a captured call does not repeat. */
@@ -51,6 +56,9 @@ internal class MockEditorViewModel @AssistedInject constructor(
 ) : ViewModel() {
 
     private val existing = ruleId?.let(controller::rule)
+
+    /** One for as long as the editor is open, so that saving twice cannot make two rules. */
+    private val id = existing?.id ?: UUID.randomUUID().toString()
     val isNew: Boolean = existing == null
 
     /** Compose state, not a flow: a text field fed a frame late loses its cursor. Null while loading. */
@@ -85,7 +93,7 @@ internal class MockEditorViewModel @AssistedInject constructor(
     fun save(): Boolean {
         submitted = true
         val form = form?.takeIf { it.errors().isEmpty() } ?: return false
-        controller.save(form.toRule(existing?.id ?: UUID.randomUUID().toString(), existing?.enabled ?: true))
+        controller.save(form.toRule(id, existing?.enabled ?: true))
         return true
     }
 

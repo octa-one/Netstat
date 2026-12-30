@@ -103,7 +103,7 @@ private fun DialogButton(text: String, textColor: Color, background: Color, onCl
             .height(44.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(background)
-            .clickable(onClick = onClick)
+            .clickable(onClick = debounced(onClick))
             .padding(horizontal = if (background == Color.Transparent) 18.dp else 20.dp),
         contentAlignment = Alignment.Center,
     ) {

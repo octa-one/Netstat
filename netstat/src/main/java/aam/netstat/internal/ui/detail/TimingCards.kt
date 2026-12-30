@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
@@ -265,6 +267,7 @@ private fun InterruptedTimingPreview() {
                 tone = BannerTone.Warning,
                 title = "Interrupted",
                 subtitle = "The app closed while this was still running — capture ends here.",
+                icon = Icons.Outlined.StopCircle,
             )
             InFlightTimingCard(
                 TransactionTimingEntity(transactionId = 7L, dnsMs = 12, tcpMs = 8, tlsMs = 24),

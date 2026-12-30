@@ -173,7 +173,7 @@ internal fun NetstatSnackbar(
                 actionLabel,
                 style = NetstatType.CardTitle.copy(fontSize = 13.5.sp),
                 color = NetstatColors.SnackAction,
-                modifier = Modifier.clickable(enabled = onAction != null) { onAction?.invoke() },
+                modifier = Modifier.clickable(enabled = onAction != null, onClick = debounced { onAction?.invoke() }),
             )
         }
     }

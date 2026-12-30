@@ -15,7 +15,6 @@ import aam.netstat.internal.ui.common.rememberCopyAction
 import aam.netstat.internal.ui.common.scrollEdge
 import aam.netstat.internal.ui.common.systemBottomInset
 import aam.netstat.internal.ui.export.ExportSheet
-import aam.netstat.internal.ui.mock.MocksBanner
 import aam.netstat.internal.ui.theme.NetstatColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -345,7 +344,7 @@ internal fun TransactionListScreen(
 
                 // Said for as long as it is so: a mock forgotten here is a bug hunted elsewhere.
                 if (mocks.inForce > 0) {
-                    MocksBanner(mocks.inForce, onOpen = onMocks)
+                    MocksBanner(mocks.inForce, onOpen = onMocks, onTurnOff = viewModel::turnOffMocks)
                 }
 
                 if (isEmptySetup) {
