@@ -3,7 +3,6 @@ package aam.netstat.internal.ui.detail
 import aam.netstat.internal.data.db.GraphQlErrorCapture
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
-import aam.netstat.internal.data.MOCK_TAG
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.data.db.TransactionTimingEntity
 import aam.netstat.internal.di.transactionDetailFactory
@@ -308,7 +307,7 @@ private fun DetailBody(
     val setCookies = sections.setCookies
 
     NetstatCardColumn(modifier = modifier) {
-        if (MOCK_TAG in detail.tags) {
+        if (detail.transaction.mocked) {
             StateBanner(
                 tone = BannerTone.Warning,
                 title = "Mocked",

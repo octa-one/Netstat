@@ -231,6 +231,9 @@ internal interface TransactionDao {
     @Query("UPDATE entries SET errorType = :errorType, errorMessage = :errorMessage WHERE id = :id")
     suspend fun updateError(id: Long, errorType: String?, errorMessage: String?)
 
+    @Query("UPDATE entries SET mocked = 1 WHERE id = :id")
+    suspend fun markMocked(id: Long)
+
     /** How a connection said it ended, for protocols whose close is not a frame of its own. */
     @Query("UPDATE entries SET closeCode = :code, closeReason = :reason WHERE id = :id")
     suspend fun updateCloseDetails(id: Long, code: Int?, reason: String?)
@@ -462,7 +465,7 @@ private const val OMITTED_SUB_ENTRY =
  * hand-maintained column lists they used to be is exactly how one of them ended up a column short.
  */
 internal const val FEED_COLUMNS = """
-    e.id, e.parentId, e.type, e.timestamp, e.status, e.errorType, e.errorMessage,
+    e.id, e.parentId, e.type, e.timestamp, e.status, e.errorType, e.errorMessage, e.mocked,
     e.closedAt, $KIND_EXPR AS kind, $PROTOCOL_EXPR AS protocol,
     e.subtype, e.preview, e.size, e.closeCode, e.closeReason,
     e.label, e.name,

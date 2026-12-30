@@ -95,7 +95,7 @@ internal fun MockEditorScreen(
     ) { innerPadding ->
         if (form != null) {
             NetstatCardColumn(Modifier.padding(innerPadding).imePadding()) {
-                viewModel.notices.forEach { StateBanner(BannerTone.Warning, title = "Not the whole answer", subtitle = it) }
+                viewModel.notices.forEach { StateBanner(BannerTone.Warning, title = it.title, subtitle = it.text) }
                 MockFormCards(form, if (viewModel.submitted) form.errors() else emptyMap(), viewModel::edit)
             }
         }

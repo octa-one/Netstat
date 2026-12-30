@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import okio.buffer
@@ -329,7 +330,7 @@ private fun LineCountFooter(index: WrapIndex, lazyListState: LazyListState, modi
     val shown = index.lineNumber(lastVisible.coerceIn(0, index.rowCount - 1))
     Text(
         text = buildString {
-            append("%,d of %,d lines".format(shown, index.lineCount))
+            append("%,d of %,d lines".format(Locale.ROOT, shown, index.lineCount))
             if (!atEnd) append(" · scroll to load more")
         },
         style = NetstatType.Caption.copy(fontSize = 11.5.sp, fontStyle = FontStyle.Italic),

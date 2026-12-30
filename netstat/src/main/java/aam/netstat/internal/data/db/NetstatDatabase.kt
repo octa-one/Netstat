@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
         TransactionTimingEntity::class,
         TransactionSearchContent::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 internal abstract class NetstatDatabase : RoomDatabase() {

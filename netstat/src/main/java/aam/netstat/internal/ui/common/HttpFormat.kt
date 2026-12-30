@@ -1,5 +1,10 @@
 package aam.netstat.internal.ui.common
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
 /**
  * Small, data-backed formatting helpers shared across the detail/body/TLS screens.
  * None of these synthesize data — they format values already captured (or derive the standard
@@ -10,8 +15,8 @@ package aam.netstat.internal.ui.common
 internal fun formatDuration(ms: Long): String = when {
     // Spaced, as everywhere else a number meets its unit ("24.3 KB", the timing card's "142 ms").
     ms < 1000 -> "${ms} ms"
-    ms < 60_000 -> "%.1f s".format(java.util.Locale.ROOT, ms / 1000.0)
-    else -> "%dm %02ds".format(ms / 60_000, (ms % 60_000) / 1000)
+    ms < 60_000 -> "%.1f s".format(Locale.ROOT, ms / 1000.0)
+    else -> "%dm %02ds".format(Locale.ROOT, ms / 60_000, (ms % 60_000) / 1000)
 }
 
 /**
@@ -30,8 +35,8 @@ internal fun formatElapsed(ms: Long): String {
 /** "512 B" / "1.2 KB" / "3.4 MB" — sizes across list and detail screens. */
 internal fun formatSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "%.1f KB".format(java.util.Locale.ROOT, bytes / 1024.0)
-    else -> "%.1f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
+    bytes < 1024 * 1024 -> "%.1f KB".format(Locale.ROOT, bytes / 1024.0)
+    else -> "%.1f MB".format(Locale.ROOT, bytes / (1024.0 * 1024.0))
 }
 
 /** Standard reason phrase for an HTTP status code, e.g. 200 → "OK". Empty for unknown codes. */
@@ -92,10 +97,10 @@ internal fun formatAlpn(protocol: String?): String = when (protocol?.lowercase()
 }
 
 /** Wall-clock stamp the connection screens print ("opened 09:37:49"). */
-internal val WS_CLOCK: java.time.format.DateTimeFormatter =
-    java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault())
+internal val WS_CLOCK: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
 
-internal fun wsClock(epochMs: Long): String = WS_CLOCK.format(java.time.Instant.ofEpochMilli(epochMs))
+internal fun wsClock(epochMs: Long): String = WS_CLOCK.format(Instant.ofEpochMilli(epochMs))
 
 /** "3m 12s" / "45s" — the connection-age form the design uses ("opened 09:37:49 · 3m 12s"). */
 internal fun formatConnDuration(ms: Long): String {

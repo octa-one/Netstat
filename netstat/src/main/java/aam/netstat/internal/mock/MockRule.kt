@@ -60,6 +60,14 @@ internal enum class MockFailure(val id: String, val label: String) {
 
     companion object {
         fun of(id: String?): MockFailure? = entries.firstOrNull { it.id == id }
+
+        /** The failure that repeats a captured exception, by its class name; null when none does. */
+        fun like(errorType: String?): MockFailure? = when (errorType) {
+            "UnknownHostException" -> NoNetwork
+            "SocketTimeoutException", "InterruptedIOException" -> Timeout
+            "SocketException", "EOFException", "StreamResetException", "ConnectionShutdownException" -> Dropped
+            else -> null
+        }
     }
 }
 

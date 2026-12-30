@@ -197,6 +197,13 @@ class StorageCharacterizationTest {
     }
 
     @Test
+    fun aMockedCallIsMarkedInTheFeedWithoutATag() = runBlocking {
+        repo.markMocked(plainId)
+        assertEquals(listOf(plainId), feed().filter { it.mocked }.map { it.id })
+        assertEquals("api", feed().single { it.id == plainId }.tags)
+    }
+
+    @Test
     fun framesAreLabelledByTheirProtocol() = runBlocking {
         val frames = feed().children(socketId).associateBy { it.preview }
         val subscribe = frames.values.single { it.preview?.contains("subscribe") == true }

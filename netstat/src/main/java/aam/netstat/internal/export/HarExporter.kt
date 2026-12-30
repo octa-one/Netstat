@@ -25,6 +25,7 @@ internal data class HarEntry(
     val response: HarResponse,
     val cache: Map<String, String> = emptyMap(),
     val timings: HarTimings,
+    val comment: String? = null,
     /** Chrome's extension: "websocket" on a socket's entry, which is how DevTools recognises one. */
     @Json(name = "_resourceType") val resourceType: String? = null,
     /** Chrome's extension carrying a socket's frames; DevTools shows them on the Messages tab. */
@@ -143,6 +144,7 @@ internal object HarExporter : Exporter() {
             request = buildRequest(req, bodyResolver),
             response = buildResponse(detail.response, bodyResolver),
             timings = HarTimings(wait = detail.response?.durationMs ?: -1),
+            comment = MOCKED_NOTE.takeIf { detail.transaction.mocked },
             resourceType = if (socket) "websocket" else null,
             webSocketMessages = if (socket) detail.messages.mapNotNull { it.toHarMessage(bodyResolver) } else null,
         )

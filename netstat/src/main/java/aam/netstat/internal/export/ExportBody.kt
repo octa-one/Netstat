@@ -58,3 +58,6 @@ internal fun HttpRequestEntity.missingBodyNote(): String? = when (bodyOmitted) {
 internal fun cutBodyNote(kept: Long, fullSize: Long?): String =
     if (fullSize != null) "Only the first ${formatSize(kept)} of ${formatSize(fullSize)} were captured."
     else "Only the first ${formatSize(kept)} were captured."
+
+/** What the formats without a field for it say of a call a mock rule had a hand in. */
+internal const val MOCKED_NOTE = "Mocked: a rule on the device answered, failed or delayed this call"

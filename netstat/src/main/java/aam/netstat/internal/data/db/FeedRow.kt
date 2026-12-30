@@ -22,6 +22,8 @@ internal data class FeedRow(
     val status: String,
     val errorType: String? = null,
     val errorMessage: String? = null,
+    /** See [EntryEntity.mocked]. */
+    val mocked: Boolean = false,
     val closedAt: Long? = null,
     val kind: String? = null,
     /** A connection's wire protocol — on a message, its connection's. */

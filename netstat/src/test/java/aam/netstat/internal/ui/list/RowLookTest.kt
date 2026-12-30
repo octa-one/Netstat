@@ -101,6 +101,12 @@ class RowLookTest {
     }
 
     @Test
+    fun aMockedOperationLeavesItsSizeToTheDetails() {
+        assertEquals("mutation · 88 ms", rowLook(data.gqlMutation.copy(mocked = true), scoped = false).facts)
+        assertEquals("142 ms · 24.0 KB", rowLook(data.get200.copy(mocked = true), scoped = false).facts)
+    }
+
+    @Test
     fun aNamedMessageShowsItsNameItsPayloadAndItsKind() {
         val look = rowLook(mqtt(label = "PUBLISH", name = "prices/usd", preview = "{\n  \"bid\": 1\n}"), scoped = false)
         assertEquals("MQTT", look.type)

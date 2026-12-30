@@ -162,6 +162,17 @@ private fun TransactionCard(
         // in the top row: a line of its own would leave it floating.
         val hasFooter = look.place.isNotEmpty() || look.tags.isNotEmpty()
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // First, so that it is noticed: it changes how the whole card is read. In the type of the
+            // chips but without a box, which leaves the two filled ones the only ones.
+            if (summary.mocked) {
+                Text(
+                    "MOCKED",
+                    style = NetstatType.Badge.copy(fontSize = MARK_SIZE, color = NetstatColors.TextPrimary),
+                    maxLines = 1,
+                    // 8 dp from the chip, which stands that much further left than its place.
+                    modifier = Modifier.padding(end = 8.dp + MARK_PADDING),
+                )
+            }
             Pill(
                 look.type,
                 if (look.typeTone == RowTone.Method) methodColors(look.type) else look.typeTone.colors(),
@@ -536,6 +547,31 @@ private fun TransactionListItemGraphQlPreview() {
         }
     }
 }
+
+/** Calls a mock rule answered or failed, next to one that reached the server. */
+@Composable
+private fun MockedRows(dark: Boolean) {
+    NetstatTheme(darkTheme = dark) {
+        Column(
+            Modifier.background(NetstatColors.Screen).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TransactionListItem(ListPreviewData.get200, onClick = {})
+            TransactionListItem(ListPreviewData.get200.copy(mocked = true), onClick = {})
+            TransactionListItem(ListPreviewData.post500.copy(mocked = true), onClick = {})
+            TransactionListItem(ListPreviewData.failed.copy(mocked = true), onClick = {})
+            TransactionListItem(ListPreviewData.gqlMutation.copy(mocked = true), onClick = {})
+        }
+    }
+}
+
+@Preview(name = "Mocked · light", widthDp = 320)
+@Composable
+private fun TransactionListItemMockedPreview() = MockedRows(dark = false)
+
+@Preview(name = "Mocked · dark", widthDp = 320)
+@Composable
+private fun TransactionListItemMockedDarkPreview() = MockedRows(dark = true)
 
 @Preview(showBackground = true, backgroundColor = 0xFFFBFBFE)
 @Composable

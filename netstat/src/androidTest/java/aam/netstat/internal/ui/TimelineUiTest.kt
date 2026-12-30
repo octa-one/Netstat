@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
@@ -102,6 +103,18 @@ class TimelineUiTest {
         compose.onNode(text("1 mock is on")).performClick()
         waitFor(text("Use mocks"))
         waitFor(text("GET api.example.com/mock-me"))
+    }
+
+    @Test
+    fun aMockedCallSaysSoOnItsCard() {
+        request("/real")
+        request("/made-up")
+        runBlocking { TestNetstat.repo.markMocked(awaitParent("https://api.example.com/made-up")) }
+        launch()
+
+        waitFor(text("/real"))
+        waitFor(text("MOCKED") and text("/made-up"))
+        compose.onAllNodes(text("MOCKED")).assertCountEquals(1)
     }
 
     @Test

@@ -99,7 +99,13 @@ internal fun rowLook(summary: FeedRow, scoped: Boolean): RowLook = when {
             // Only the query's hash was sent, so there is no document to open (3c).
             place = joined(summary.host, "persisted".takeIf { summary.gqlPersisted }),
             tags = summary.tagWords(),
-            facts = joined(summary.opType.takeIf { summary.opName != null }, summary.duration(), summary.responseSizeLabel()),
+            facts = joined(
+                summary.opType.takeIf { summary.opName != null },
+                summary.duration(),
+                // With "MOCKED" ahead of them all three do not fit a narrow phone, and the size of an
+                // answer made up on the device says the least.
+                summary.responseSizeLabel().takeUnless { summary.mocked },
+            ),
         )
     }
 

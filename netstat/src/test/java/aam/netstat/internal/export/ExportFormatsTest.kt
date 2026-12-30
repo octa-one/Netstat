@@ -128,6 +128,20 @@ class ExportFormatsTest {
     }
 
     @Test
+    fun aMockedCallSaysSo() {
+        val real = detail(request(), response())
+        val mocked = real.copy(transaction = real.transaction.copy(mocked = true))
+        val json = parse(JsonExporter.export(listOf(mocked, real), resolve))
+        assertEquals(true, json.at(0).obj("mocked"))
+        assertNull(json.at(1).obj("mocked"))
+        val har = parse(HarExporter.export(listOf(mocked, real), resolve)).obj("log").obj("entries")
+        assertEquals(MOCKED_NOTE, har.at(0).obj("comment"))
+        assertNull(har.at(1).obj("comment"))
+        assertTrue(MOCKED_NOTE in PlainTextExporter.export(listOf(mocked), resolve))
+        assertFalse(MOCKED_NOTE in PlainTextExporter.export(listOf(real), resolve))
+    }
+
+    @Test
     fun jsonAndPostmanSayWhatIsMissing() {
         val omitted = detail(
             request("POST", headers = """{"Content-Length":["900"]}""") { copy(bodyOmitted = BodyOmitted.TOO_LARGE, fullSize = 900) },

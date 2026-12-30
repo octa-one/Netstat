@@ -77,6 +77,8 @@ internal data class EntryEntity(
     // --- transactions and connections ---
     val errorType: String? = null,
     val errorMessage: String? = null,
+    /** A mock rule answered, failed or delayed this call, so it may not say what the server does. */
+    val mocked: Boolean = false,
     /** When a connection ended; null while it is still live. */
     val closedAt: Long? = null,
     /**

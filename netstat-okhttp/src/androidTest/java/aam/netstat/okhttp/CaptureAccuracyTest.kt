@@ -89,7 +89,7 @@ class CaptureAccuracyTest {
         val row = awaitRow("/mock/answer")
         assertEquals(503, row.statusCode)
         assertEquals("""{"why":"mock"}""", bodyFile(row).readText())
-        assertEquals(setOf("netstat-mock"), tagsOf(row.id))
+        assertTrue(isMocked(row.id))
     }
 
     @Test
@@ -103,7 +103,7 @@ class CaptureAccuracyTest {
         val row = awaitRow("/mock/offline")
         assertEquals("failed", row.status)
         assertEquals("UnknownHostException", errorTypeOf(row.id))
-        assertEquals(setOf("netstat-mock"), tagsOf(row.id))
+        assertTrue(isMocked(row.id))
     }
 
     @Test
@@ -114,7 +114,7 @@ class CaptureAccuracyTest {
             assertEquals("real", it.body.string())
         }
         assertTrue((System.nanoTime() - started) / 1_000_000 >= 300)
-        assertEquals(setOf("netstat-mock"), tagsOf(awaitRow("/mock/slow").id))
+        assertTrue(isMocked(awaitRow("/mock/slow").id))
     }
 
     @Test
@@ -936,6 +936,8 @@ class CaptureAccuracyTest {
     }
 
     private fun errorTypeOf(id: Long): String? = column(id, "SELECT errorType FROM entries WHERE id = ?")
+
+    private fun isMocked(id: Long): Boolean = column(id, "SELECT mocked FROM entries WHERE id = ?") == "1"
 
     private fun kindOf(id: Long): String? = column(id, "SELECT kind FROM entries WHERE id = ?")
 

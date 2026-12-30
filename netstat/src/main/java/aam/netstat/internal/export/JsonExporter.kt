@@ -17,6 +17,8 @@ internal data class JsonExportTransaction(
     val status: String,
     val errorType: String? = null,
     val errorMessage: String? = null,
+    /** True when a mock rule answered, failed or delayed the call; absent otherwise. */
+    val mocked: Boolean? = null,
     val tags: List<String>,
     val request: JsonExportRequest? = null,
     val response: JsonExportResponse? = null,
@@ -121,6 +123,7 @@ internal object JsonExporter : Exporter() {
             status = detail.transaction.status,
             errorType = detail.transaction.errorType,
             errorMessage = detail.transaction.errorMessage,
+            mocked = detail.transaction.mocked.takeIf { it },
             tags = detail.tags,
             closedAt = detail.transaction.closedAt?.let { isoFormat.format(Instant.ofEpochMilli(it)) },
             messages = detail.messages.takeIf { it.isNotEmpty() }?.map { message ->

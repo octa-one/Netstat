@@ -55,6 +55,9 @@ public object NetstatOkHttp {
      * nothing unless `NetstatConfig.mockingEnabled` is set. Add via
      * [okhttp3.OkHttpClient.Builder.addInterceptor] right after [errorInterceptor], which is what
      * records the calls it answers. Already wired by [configure].
+     *
+     * It answers in place of everything added after it: those interceptors, and OkHttp's own cookies,
+     * cache, redirects and authenticator, do not see a mocked call.
      */
     public fun mockInterceptor(): okhttp3.Interceptor {
         checkInitialized()
@@ -71,6 +74,11 @@ public object NetstatOkHttp {
      * An event listener factory set on the builder *after* this call replaces Netstat's: requests are
      * still recorded, but without phase timings, and `Netstat.tag` / `withTags` then reach only
      * calls run with `execute()`, not `enqueue()`.
+     *
+     * A mocked call is answered here, so an application interceptor added *after* this call does not see
+     * it. One that has to (it decrypts a body, or refreshes a token on a 401) is added before. A mock
+     * made from a captured call answers with the body as it came over the network, which is what an
+     * interceptor added before expects.
      *
      * A request body is captured by writing it once more ahead of the send, so one that is one-shot,
      * duplex or of unknown length is left out of the capture rather than used up.

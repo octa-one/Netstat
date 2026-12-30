@@ -34,6 +34,7 @@ internal object PlainTextExporter : Exporter() {
         sb.appendLine("Status: ${resp?.statusCode ?: detail.transaction.status}")
         sb.appendLine("Duration: ${resp?.durationMs ?: 0}ms")
         sb.appendLine("Timestamp: ${dateFormat.format(Instant.ofEpochMilli(detail.transaction.timestamp))}")
+        if (detail.transaction.mocked) sb.appendLine(MOCKED_NOTE)
         if (detail.tags.isNotEmpty()) {
             sb.appendLine("Tags: ${detail.tags.joinToString(", ")}")
         }

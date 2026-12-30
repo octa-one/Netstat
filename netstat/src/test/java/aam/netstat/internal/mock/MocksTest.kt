@@ -132,6 +132,16 @@ class MocksTest {
     }
 
     @Test
+    fun `only a failure a mock can repeat is taken for one`() {
+        assertEquals(MockFailure.NoNetwork, MockFailure.like("UnknownHostException"))
+        assertEquals(MockFailure.Timeout, MockFailure.like("SocketTimeoutException"))
+        assertEquals(MockFailure.Dropped, MockFailure.like("SocketException"))
+        assertNull(MockFailure.like("SSLHandshakeException"))
+        assertNull(MockFailure.like("ConnectException"))
+        assertNull(MockFailure.like(null))
+    }
+
+    @Test
     fun `what OkHttp would refuse is refused in the form`() {
         fun blamed(form: MockForm) = form.errors().keys
         assertEquals(setOf(Field.Host), blamed(MockForm()))

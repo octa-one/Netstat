@@ -36,6 +36,9 @@ internal class MocksViewModel @Inject constructor(private val controller: MocksC
     fun setEnabled(id: String, enabled: Boolean) = controller.setEnabled(id, enabled)
 }
 
+/** Something a mock made from a captured call does not repeat. */
+internal class MockNotice(val title: String, val text: String)
+
 /** The longest body the editor puts in a text field; a longer one takes seconds to lay out. */
 internal const val MAX_EDITABLE_CHARS = 20_000
 
@@ -54,8 +57,8 @@ internal class MockEditorViewModel @AssistedInject constructor(
     var form: MockForm? by mutableStateOf(existing?.let(::formOf) ?: MockForm().takeIf { transactionId == null })
         private set
 
-    /** What of the captured answer could not be carried over. */
-    var notices: List<String> by mutableStateOf(emptyList())
+    /** What of the captured call could not be carried over. */
+    var notices: List<MockNotice> by mutableStateOf(emptyList())
         private set
 
     /** Errors are shown from the first attempt to save, not while the form is still being filled. */
@@ -94,7 +97,7 @@ internal class MockEditorViewModel @AssistedInject constructor(
         existing?.let { controller.delete(it.id) }
     }
 
-    private fun fromCall(detail: TransactionDetail): Pair<MockForm, List<String>> {
+    private fun fromCall(detail: TransactionDetail): Pair<MockForm, List<MockNotice>> {
         val request = detail.request ?: return MockForm() to emptyList()
         val condition = MockForm(
             method = request.method.uppercase(),
@@ -103,12 +106,15 @@ internal class MockEditorViewModel @AssistedInject constructor(
             operation = request.gqlOperationName.orEmpty(),
         )
         if (detail.transaction.status == "failed") {
-            val failure = when (detail.transaction.errorType) {
-                "UnknownHostException" -> MockFailure.NoNetwork
-                "SocketTimeoutException", "InterruptedIOException" -> MockFailure.Timeout
-                else -> MockFailure.Dropped
-            }
-            return condition.copy(action = MockAction.Fail, failure = failure) to emptyList()
+            val error = detail.transaction.errorType
+            val same = MockFailure.like(error)
+            val failure = same ?: MockFailure.Dropped
+            val notice = MockNotice(
+                "Not the same failure",
+                "A mock cannot repeat ${error ?: "this error"}. The app would get \"${failure.label}\" instead.",
+            )
+            return condition.copy(action = MockAction.Fail, failure = failure) to
+                (if (same == null) listOf(notice) else emptyList())
         }
         val response = detail.response ?: return condition to emptyList()
 
@@ -134,7 +140,7 @@ internal class MockEditorViewModel @AssistedInject constructor(
             code = response.statusCode.toString(),
             headers = headerText(repeatableHeaders(captured)),
             body = indented ?: text.orEmpty(),
-        ) to notices
+        ) to notices.map { MockNotice("Not the whole answer", it) }
     }
 
     @AssistedFactory
