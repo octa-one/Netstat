@@ -6,13 +6,13 @@ import aam.netstat.internal.ui.detail.BodyViewState
 import aam.netstat.internal.ui.detail.CodeRow
 import aam.netstat.internal.ui.detail.CodeSurface
 import aam.netstat.internal.ui.detail.CodeSurfaceInset
-import aam.netstat.internal.ui.detail.PlainTextBody
-import aam.netstat.internal.ui.detail.VirtualizedBodyViewer
+import aam.netstat.internal.ui.detail.UnreadableBodyState
 import aam.netstat.internal.ui.detail.highlightSearch
 import aam.netstat.internal.ui.detail.hitsByItem
 import aam.netstat.internal.ui.detail.hitsOnScreen
 import aam.netstat.internal.ui.detail.rememberBodyDocuments
 import aam.netstat.internal.ui.detail.rememberBodyViewState
+import aam.netstat.internal.ui.detail.renderers.JSON_LABEL
 import aam.netstat.internal.ui.theme.CodeFontSize
 import aam.netstat.internal.ui.theme.NetstatColors
 import aam.netstat.internal.ui.theme.NetstatTheme
@@ -53,13 +53,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import java.io.File
 import kotlin.math.roundToInt
 
 /**
  * The JSON tree view. The document, its folds and the search over it live in [documents], the query and
  * the wrap toggle in [state], both a ViewModel's — this composable draws the rows on screen and nothing else.
- * A body that does not parse is shown as text, from its [file] when it has one.
+ * A body that does not parse is not offered this view, and says so when the reader forces it.
  */
 @Composable
 internal fun JsonViewer(
@@ -67,7 +66,6 @@ internal fun JsonViewer(
     state: BodyViewState,
     documents: BodyDocuments,
     modifier: Modifier = Modifier,
-    file: File? = null,
     bottomInset: Dp = 0.dp,
 ) {
     val colors = syntaxColors()
@@ -79,7 +77,8 @@ internal fun JsonViewer(
     LaunchedEffect(body) { document.load(body) }
 
     if (document.parse == JsonParseResult.Failed) {
-        if (file != null) VirtualizedBodyViewer(file, state, modifier, bottomInset) else PlainTextBody(body, state, modifier, bottomInset)
+        LaunchedEffect(Unit) { state.reportMatches(0) }
+        UnreadableBodyState(JSON_LABEL, modifier)
         return
     }
 

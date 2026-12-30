@@ -34,13 +34,25 @@ internal sealed class JsonNode {
     data class NullNode(override val id: Int) : JsonNode()
 
     companion object {
-        fun parse(source: ByteArray): JsonNode {
-            val buffer = Buffer().write(source)
-            return JsonReader.of(buffer).use { reader ->
-                reader.isLenient = true
-                Ids().readValue(reader)
-            }
+        /** The first value of [source]; whatever follows it is not looked at. */
+        fun parse(source: ByteArray): JsonNode = read(source) { reader -> readValue(reader) }
+
+        /**
+         * Every value of [source]: one, or several in a row (NDJSON). Several have to be objects or
+         * arrays: the reader is lenient, and plain text would pass for a value per word.
+         */
+        fun parseAll(source: ByteArray): List<JsonNode> = read(source) { reader ->
+            val nodes = mutableListOf(readValue(reader))
+            while (reader.peek() != JsonReader.Token.END_DOCUMENT) nodes += readValue(reader)
+            require(nodes.size == 1 || nodes.all { it is ObjectNode || it is ArrayNode }) { "not JSON" }
+            nodes
         }
+
+        private fun <T> read(source: ByteArray, block: Ids.(JsonReader) -> T): T =
+            JsonReader.of(Buffer().write(source)).use { reader ->
+                reader.isLenient = true
+                Ids().block(reader)
+            }
 
         /** The [id] counter of one parse. A container takes its id before its children, so ids read down the page. */
         private class Ids {

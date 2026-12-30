@@ -39,16 +39,17 @@ internal fun syntaxColors(): SyntaxColors = SyntaxColors(
 )
 
 /**
- * Walks the tree into the ordered list of lines the viewer shows.
+ * Walks the tree into the ordered list of lines the viewer shows. Several [nodes] follow one another,
+ * as they do in the body, with no brackets or commas that were not sent.
  *
  * Cheap on purpose: it allocates one descriptor per line, touches no text and builds no keys — the
  * nodes were stamped with their [JsonNode.id] when they were parsed — so the full re-walk that
  * every expand / collapse triggers stays proportional to the line count rather than to the size of
  * the document's text.
  */
-internal fun flattenJson(node: JsonNode, collapsed: Set<Int>): List<JsonLine> {
+internal fun flattenJson(nodes: List<JsonNode>, collapsed: Set<Int>): List<JsonLine> {
     val lines = mutableListOf<JsonLine>()
-    emitValue(key = null, node = node, depth = 0, collapsed = collapsed, lines = lines, trailingComma = false)
+    nodes.forEach { emitValue(key = null, node = it, depth = 0, collapsed = collapsed, lines = lines, trailingComma = false) }
     return lines
 }
 

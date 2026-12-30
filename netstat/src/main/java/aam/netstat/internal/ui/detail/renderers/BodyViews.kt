@@ -23,7 +23,7 @@ internal const val HEX_LABEL = "Hex"
  */
 private val builtInViews: List<Pair<String, BodyRenderer>> = listOf(
     GRAPHQL_LABEL to GraphQlRenderer(),
-    "JSON" to JsonRenderer(),
+    JSON_LABEL to JsonRenderer(),
     IMAGE_LABEL to ImageRenderer(),
     "Form" to FormDataRenderer(),
     "XML" to XmlRenderer(),

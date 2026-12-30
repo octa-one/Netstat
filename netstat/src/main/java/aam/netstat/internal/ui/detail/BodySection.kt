@@ -85,7 +85,7 @@ internal fun BodySection(
 
     val renderer = view.renderer
     when {
-        renderer is JsonRenderer && bytes != null -> JsonViewer(bytes, state, documents, modifier, file, bottomInset)
+        renderer is JsonRenderer && bytes != null -> JsonViewer(bytes, state, documents, modifier, bottomInset)
         renderer is XmlRenderer && bytes != null -> XmlBody(bytes, state, documents, modifier, bottomInset)
         renderer is GraphQlRenderer && bytes != null -> GraphQlBody(bytes, state, documents, modifier, bottomInset)
         renderer is FormDataRenderer && bytes != null -> FormDataBody(bytes, state, documents, modifier, bottomInset)

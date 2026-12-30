@@ -271,7 +271,7 @@ anything left in a `remember` is gone. Three tiers, and new UI is expected to pi
 
 A body's pills are what it was recognised as (`resolveBodyViews`); the "More" pill forces any other built-in
 view (`otherBodyViews`), so every one of those has to survive a body it was not made for: it shows what it can, and with nothing to
-draw it shows `UnreadableBodyState`, the same for every view. The body is not checked beforehand. A host's
+draw it shows `UnreadableBodyState`, the same for every view. A forced view does not check the body beforehand. A host's
 `BodyRenderer` that refused the body is never forced: one that throws while composing crashes the app.
 
 The selected view follows the body's first view until the user picks one: a response in progress has
@@ -289,7 +289,7 @@ one on screen. All of it runs on `Dispatchers.Default`. A search answer belongs 
 and while it is being looked for the count is left alone, never reported as 0: that would send the reader back to
 the first match (`DocumentSearchTest`). A new view decodes into `BodyDocuments` and searches with `hitsOnScreen`.
 **No `Text` ever gets a whole body**: 500 KB in one took four seconds to lay out and up to ten per letter searched.
-JSON that does not parse (any JSON cut by the cap) goes to `VirtualizedBodyViewer`, a form or GraphQL value is `clipped()`. Styles a row's `remember` is keyed on are data
+JSON that does not parse to its end (any JSON cut by the cap) is not offered as JSON (`JsonRenderer.canRender`) and opens as Raw, a form or GraphQL value is `clipped()`. Several values in a row (NDJSON) are a tree each, one after another (`JsonNode.parseAll`); a tree of the first alone hid the rest. Styles a row's `remember` is keyed on are data
 classes; a new instance per recomposition coloured every row again. `TransactionSections` for everything the detail screens decode out of one row
 (headers, query string, cookies, GraphQL errors, X.509 chain), keyed on the raw columns so a row
 re-emitted by another write does not re-decode its certificate chain.

@@ -135,6 +135,9 @@ internal fun MockRule.look(): RuleLook {
 /**
  * [json] with a line per field, for editing by hand. Only white space changes: parsing and writing it
  * back would respell its numbers, and the app under test would be sent something else.
+ *
+ * Text that is not one object or array is returned as it is: a body of one value per line (NDJSON,
+ * whatever its content type says) is read by its line breaks.
  */
 internal fun indentJson(json: String): String {
     val out = StringBuilder(json.length * 2)
@@ -144,6 +147,8 @@ internal fun indentJson(json: String): String {
     fun newLine() { out.append('\n'); repeat(depth) { out.append("  ") } }
     while (i < json.length) {
         val c = json[i]
+        // Outside the one object or array: before it something else, or after it another value.
+        if (depth == 0 && !c.isWhitespace() && (out.isNotEmpty() || c !in "{[")) return json
         when {
             inString -> {
                 out.append(c)

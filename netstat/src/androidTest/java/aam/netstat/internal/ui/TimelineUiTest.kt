@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -118,6 +119,40 @@ class TimelineUiTest {
         compose.onNode(text("Turn off")).performClick()
         waitFor(text("1 mock is on"), present = false)
         assertEquals("the rule itself stays", 1, NetstatDelegateImpl.component.mocks().state.value.rules.size)
+    }
+
+    @Test
+    fun aBodyOfOneJsonValuePerLineIsShownWhole() {
+        request("/lines", body = "{\"n\":\"first-line\"}\n{\"n\":\"second-line\"}\n")
+        launch()
+
+        waitFor(text("/lines"))
+        compose.onNode(text("/lines")).performClick()
+        waitFor(text("Response"))
+        compose.onNode(text("Response")).performClick()
+        waitFor(text("Raw"))
+        waitFor(text("Response", substring = false) and hasClickAction(), present = false)
+        // The space after the colon is the tree's; the body as text has none.
+        waitFor(text("\"n\": \"first-line\""))
+        waitFor(text("\"n\": \"second-line\""))
+    }
+
+    @Test
+    fun aBodyThatIsNotJsonToItsEndOpensAsRaw() {
+        request("/cut", body = "{\"n\":\"cut-short")
+        launch()
+
+        waitFor(text("/cut"))
+        compose.onNode(text("/cut")).performClick()
+        waitFor(text("Response"))
+        compose.onNode(text("Response")).performClick()
+        waitFor(text("cut-short", substring = true))
+        compose.onNode(text("JSON")).assertDoesNotExist()
+
+        compose.onNode(text("More")).performClick()
+        waitFor(text("View as JSON"))
+        compose.onNode(text("View as JSON")).performClick()
+        waitFor(text("Can't show as JSON"))
     }
 
     @Test
@@ -383,11 +418,11 @@ class TimelineUiTest {
     private fun connection(url: String, protocol: String): NetstatConnection =
         Netstat.openConnection(url, protocol).also { it.opened(if (protocol == "websocket") 101 else 0) }
 
-    private fun request(path: String) {
+    private fun request(path: String, body: String = """{"ok":true}""") {
         val url = "https://api.example.com$path"
         Netstat.logTransaction(
             NetstatRequest.fromBody("GET", url),
-            NetstatResponse.fromBody(200, body = """{"ok":true}""".toByteArray(), contentType = "application/json", durationMs = 12),
+            NetstatResponse.fromBody(200, body = body.toByteArray(), contentType = "application/json", durationMs = 12),
         )
         awaitParent(url)
     }

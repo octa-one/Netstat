@@ -173,6 +173,15 @@ class MocksTest {
     }
 
     @Test
+    fun `more than one JSON value is left as it came`() {
+        // Between two values the line break is what separates them, so it is not free to change.
+        for (body in listOf("{\"a\":1}\n{\"b\":2}\n", "[1]\n[2]", "{\"a\":1}\n7", "1\n2", "\"a\"\n\"b\"")) {
+            assertEquals(body, indentJson(body))
+        }
+        assertEquals("space around a single one is not a second", "{\n  \"a\": 1\n}", indentJson("\n {\"a\":1} \n"))
+    }
+
+    @Test
     fun `a rule's card says the call as the list does, and what it gets`() {
         assertEquals(
             RuleLook("GET", "200", "5 B · after 1.5 s", "/feed", "h.com"),

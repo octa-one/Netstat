@@ -14,9 +14,10 @@ import kotlinx.coroutines.withContext
 /** What parsing a body as JSON produced. */
 internal sealed interface JsonParseResult {
     data object Loading : JsonParseResult
-    /** Not JSON, or JSON that was cut: the viewer shows the text as it is. */
+    /** Not JSON, or JSON that was cut. */
     data object Failed : JsonParseResult
-    data class Success(val node: JsonNode) : JsonParseResult
+    /** One value, or several in a row (NDJSON). */
+    data class Success(val nodes: List<JsonNode>) : JsonParseResult
 }
 
 /**
@@ -48,7 +49,7 @@ internal class JsonDocumentState(private val scope: CoroutineScope) {
         scope.launch {
             snapshotFlow { parse to collapsed }.collectLatest { (result, folds) ->
                 lines = if (result is JsonParseResult.Success) {
-                    withContext(Dispatchers.Default) { flattenJson(result.node, folds) }
+                    withContext(Dispatchers.Default) { flattenJson(result.nodes, folds) }
                 } else {
                     emptyList()
                 }
@@ -69,7 +70,7 @@ internal class JsonDocumentState(private val scope: CoroutineScope) {
         collapsed = emptySet()
         parseJob = scope.launch {
             parse = withContext(Dispatchers.Default) {
-                runCatching { JsonParseResult.Success(JsonNode.parse(body)) }
+                runCatching { JsonParseResult.Success(JsonNode.parseAll(body)) }
                     .getOrElse { JsonParseResult.Failed }
             }
         }

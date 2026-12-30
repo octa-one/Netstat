@@ -2,11 +2,14 @@ package aam.netstat.internal.ui.detail.renderers
 
 import aam.netstat.api.BodyRenderer
 import aam.netstat.api.RenderParams
+import aam.netstat.internal.ui.detail.json.JsonNode
 import aam.netstat.internal.ui.detail.json.JsonViewer
 import aam.netstat.internal.ui.detail.rememberBodyDocuments
 import aam.netstat.internal.ui.detail.rememberBodyViewState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+
+internal const val JSON_LABEL = "JSON"
 
 private const val SNIFF_BYTES = 64
 
@@ -16,7 +19,12 @@ private val LEADING_WHITESPACE = " \n\r\t".toByteArray()
 internal class JsonRenderer : BodyRenderer {
     override val supportsWrap: Boolean = true
 
-    override fun canRender(contentType: String, body: ByteArray): Boolean {
+    /** Looks like JSON and parses to its end; a body cut by the cap does not, and opens as Raw. */
+    override fun canRender(contentType: String, body: ByteArray): Boolean =
+        // No bytes: the body is too large to be read here, and its type is all there is to go by.
+        claimsJson(contentType, body) && (body.isEmpty() || runCatching { JsonNode.parseAll(body) }.isSuccess)
+
+    private fun claimsJson(contentType: String, body: ByteArray): Boolean {
         if (contentType.contains("json", ignoreCase = true)) return true
         // JSON served as text/plain or with no type at all. A pretty-printed body can start with
         // whitespace, so look at the first token rather than the first byte.
