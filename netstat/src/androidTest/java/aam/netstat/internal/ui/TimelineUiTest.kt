@@ -180,6 +180,83 @@ class TimelineUiTest {
     }
 
     @Test
+    fun aConnectionScreenOpensTheListOnItsOwnMessages() {
+        val url = "mqtt://broker.example.com/scoped"
+        connection(url, "mqtt").received("scoped-msg")
+        awaitMessages(url, 1)
+        request("/outside-the-scope")
+        launch()
+
+        waitFor(text("outside-the-scope", substring = true))
+        openConnectionOf("scoped-msg")
+        compose.onNode(text("View all", substring = true)).performClick()
+
+        // Two screens down, straight back to the one list.
+        waitFor(hasScrollToIndexAction())
+        waitFor(text("scoped-msg"))
+        waitFor(text("outside-the-scope", substring = true), present = false)
+        // The scope is left first; the request is done with and does not scope the list again.
+        pressBack()
+        waitFor(text("outside-the-scope", substring = true))
+        waitFor(text("scoped-msg"))
+    }
+
+    @Test
+    fun aConnectionScreenHidesItsMessagesFromTheList() {
+        val url = "mqtt://broker.example.com/muted-here"
+        connection(url, "mqtt").received("muted-msg")
+        awaitMessages(url, 1)
+        request("/still-listed")
+        launch()
+
+        waitFor(text("muted-msg"))
+        openConnectionOf("muted-msg")
+        compose.onNode(hasContentDescription("More")).performClick()
+        waitFor(text("Hide this connection's messages"))
+        compose.onNode(text("Hide this connection's messages")).performClick()
+
+        waitFor(text("still-listed", substring = true))
+        waitFor(text("muted-msg"), present = false)
+    }
+
+    @Test
+    fun aRecreatedActivityStaysOnItsScreenAndBackLeadsToTheList() {
+        val url = "wss://ws.example.com/recreated"
+        connection(url, "websocket").received("kept-open-frame")
+        awaitMessages(url, 1)
+        launch()
+
+        waitFor(text("kept-open-frame"))
+        openConnectionOf("kept-open-frame")
+        scenario!!.recreate()
+        waitFor(text("View all", substring = true))
+        pressBack()
+        waitFor(text("Payload"))
+        pressBack()
+        waitFor(hasScrollToIndexAction())
+        waitFor(text("kept-open-frame"))
+    }
+
+    @Test
+    fun aLaunchPresetFiltersTheListOnce() {
+        val url = "mqtt://broker.example.com/preset"
+        connection(url, "mqtt").received("preset-msg")
+        awaitMessages(url, 1)
+        request("/filtered-out")
+        launch { putExtra(Netstat.EXTRA_PRESET, "netstat:1;protocol=mqtt") }
+
+        waitFor(text("Preset applied"))
+        waitFor(text("preset-msg"))
+        waitFor(text("filtered-out", substring = true), present = false)
+        // Taken back, it stays back: a rotation does not apply the launch again.
+        compose.onNode(text("Undo")).performClick()
+        waitFor(text("filtered-out", substring = true))
+        scenario!!.recreate()
+        waitFor(text("preset-msg"))
+        waitFor(text("filtered-out", substring = true))
+    }
+
+    @Test
     fun aRequestIsNarrowedToItsHostFromItsMenu() {
         request("/on-this-host")
         val url = "wss://elsewhere.example.org/feed"
@@ -261,9 +338,23 @@ class TimelineUiTest {
 
     // --- the screen --------------------------------------------------------------------------
 
-    private fun launch() {
+    private fun launch(extras: Intent.() -> Unit = {}) {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        scenario = ActivityScenario.launch(Intent(context, NetstatActivity::class.java))
+        scenario = ActivityScenario.launch(Intent(context, NetstatActivity::class.java).apply(extras))
+    }
+
+    /** From the list to the screen of the connection that carried [payload], through the message's own. */
+    private fun openConnectionOf(payload: String) {
+        compose.onNode(text(payload)).performClick()
+        val row = text("Connection")
+        waitFor(row)
+        compose.onNode(row).performClick()
+        waitFor(text("View all", substring = true))
+    }
+
+    private fun pressBack() {
+        compose.waitForIdle()
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
     private fun text(value: String, substring: Boolean = false) = hasText(value, substring = substring)

@@ -190,8 +190,8 @@ public class ConnectionRecorder internal constructor(
     ) {
         enqueueWrite(terminal = true) { id ->
             before?.let { runSuspendCatching { it(id) } }
-            dao.updateClosed(id, STATUS_FAILED, closedAt)
             dao.updateError(id, errorType, errorMessage)
+            dao.updateClosed(id, STATUS_FAILED, closedAt)
         }
     }
 
