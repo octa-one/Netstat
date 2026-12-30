@@ -5,6 +5,8 @@ import aam.netstat.internal.data.TransactionRepository
 import aam.netstat.internal.export.curlFor
 import aam.netstat.internal.data.db.FeedStats
 import aam.netstat.internal.data.db.SearchMatch
+import aam.netstat.internal.mock.MockState
+import aam.netstat.internal.mock.MocksController
 import aam.netstat.internal.notification.CaptureControl
 import aam.netstat.internal.notification.NetstatNotificationManager
 import androidx.lifecycle.ViewModel
@@ -61,7 +63,11 @@ internal class TransactionListViewModel @Inject constructor(
     private val searchHistory: SearchHistoryStore,
     private val captureControl: CaptureControl,
     private val notificationManager: NetstatNotificationManager,
+    mocksController: MocksController,
 ) : ViewModel() {
+
+    val mockingEnabled: Boolean = mocksController.enabled
+    val mocks: StateFlow<MockState> = mocksController.state
 
     private val _filterState = MutableStateFlow(FilterState())
     val filterState: StateFlow<FilterState> = _filterState

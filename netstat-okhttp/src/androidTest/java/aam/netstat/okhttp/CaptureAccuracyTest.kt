@@ -78,6 +78,74 @@ class CaptureAccuracyTest {
     }
 
     @Test
+    fun aMockedAnswerIsRecordedAndNeverReachesTheServer() {
+        client.newCall(Request.Builder().url(server.url("/mock/answer")).build()).execute().use {
+            assertEquals(503, it.code)
+            assertEquals("Service Unavailable", it.message)
+            assertEquals(listOf("1", "2"), it.headers("X-Many"))
+            assertEquals("""{"why":"mock"}""", it.body.string())
+        }
+        assertEquals(0, server.requestCount)
+        val row = awaitRow("/mock/answer")
+        assertEquals(503, row.statusCode)
+        assertEquals("""{"why":"mock"}""", bodyFile(row).readText())
+        assertEquals(setOf("netstat-mock"), tagsOf(row.id))
+    }
+
+    @Test
+    fun aMockedFailureIsThrownAndRecorded() {
+        try {
+            client.newCall(Request.Builder().url(server.url("/mock/offline")).build()).execute().close()
+            fail("the call went through")
+        } catch (_: java.net.UnknownHostException) {
+        }
+        assertEquals(0, server.requestCount)
+        val row = awaitRow("/mock/offline")
+        assertEquals("failed", row.status)
+        assertEquals("UnknownHostException", errorTypeOf(row.id))
+        assertEquals(setOf("netstat-mock"), tagsOf(row.id))
+    }
+
+    @Test
+    fun aDelayedCallStillGetsTheServersAnswer() {
+        server.enqueue(MockResponse.Builder().body("real").build())
+        val started = System.nanoTime()
+        client.newCall(Request.Builder().url(server.url("/mock/slow")).build()).execute().use {
+            assertEquals("real", it.body.string())
+        }
+        assertTrue((System.nanoTime() - started) / 1_000_000 >= 300)
+        assertEquals(setOf("netstat-mock"), tagsOf(awaitRow("/mock/slow").id))
+    }
+
+    @Test
+    fun cancellingEndsAMocksDelay() {
+        val ended = CountDownLatch(1)
+        val call = client.newCall(Request.Builder().url(server.url("/mock/hang")).build())
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = ended.countDown()
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
+        Thread.sleep(200)
+        call.cancel()
+        assertTrue("still held", ended.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aMockForOneOperationLeavesTheOthersAlone() {
+        server.enqueue(MockResponse.Builder().body("real").build())
+        fun send(operation: String): String {
+            val body = """{"operationName":"$operation","query":"query $operation { a }"}"""
+                .toRequestBody("application/json".toMediaType())
+            return client.newCall(Request.Builder().url(server.url("/mock/graphql")).post(body).build()).execute()
+                .use { it.body.string() }
+        }
+        assertEquals("""{"data":null}""", send("SignIn"))
+        assertEquals("real", send("Feed"))
+        // What the server got is whole: looking for the operation did not use the body up.
+        assertTrue(server.takeRequest().body!!.utf8().contains("Feed"))
+    }
+
+    @Test
     fun requestHeadersAreTheOnesSentOnTheWire() {
         server.enqueue(MockResponse.Builder().body("{}").build())
         val body = """{"a":1}""".toRequestBody("application/json".toMediaType())
@@ -886,13 +954,24 @@ class CaptureAccuracyTest {
 
     companion object {
         private const val MAX_BODY = 64L * 1024
+        private const val MOCKS = """{"active":true,"rules":[
+            {"id":"1","host":"*","path":"/mock/answer","code":503,"body":"{\"why\":\"mock\"}",
+             "headers":{"Content-Type":["application/json"],"X-Many":["1","2"]}},
+            {"id":"2","host":"*","path":"/mock/offline","failure":"no_network"},
+            {"id":"3","host":"*","path":"/mock/slow","delayMs":300},
+            {"id":"4","host":"*","path":"/mock/hang","delayMs":60000,"code":200},
+            {"id":"5","host":"*","path":"/mock/graphql","operation":"SignIn","code":200,"body":"{\"data\":null}"}
+        ]}"""
         private val LIVE = setOf("in_progress", "connecting", "open", "closing")
         private val context: Context get() = ApplicationProvider.getApplicationContext()
 
         @JvmStatic
         @BeforeClass
         fun initNetstat() {
+            // As the inspector would have left them: the rules are read when Netstat starts.
+            File(context.filesDir, "netstat_mocks.json").writeText(MOCKS)
             Netstat.init(context) {
+                mockingEnabled = true
                 maxBodySize = MAX_BODY
                 redactHeaders = setOf("Authorization")
                 showNotification = false

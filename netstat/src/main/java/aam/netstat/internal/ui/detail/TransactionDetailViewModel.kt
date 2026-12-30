@@ -9,6 +9,7 @@ import aam.netstat.internal.data.db.WebSocketDirectionStats
 import aam.netstat.internal.data.db.ConnectionMessageSummary
 import aam.netstat.internal.data.db.RateTick
 import aam.netstat.internal.export.HeaderParser
+import aam.netstat.internal.mock.MocksController
 import aam.netstat.internal.ui.detail.cookies.CookieParser
 import aam.netstat.internal.ui.detail.cookies.ParsedCookie
 import aam.netstat.internal.ui.detail.tls.CertificateInfo
@@ -104,8 +105,11 @@ internal fun sectionsOf(detail: TransactionDetail): TransactionSections = sectio
 
 internal class TransactionDetailViewModel @AssistedInject constructor(
     private val repository: TransactionRepository,
+    mocksController: MocksController,
     @Assisted private val transactionId: Long,
 ) : ViewModel() {
+
+    val mockingEnabled: Boolean = mocksController.enabled
 
     // This and the flows below hold their last value: a screen returned to has to be whole in its
     // first frame, since that frame is already sliding in.

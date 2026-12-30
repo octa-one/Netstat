@@ -12,6 +12,7 @@ class NetstatDemoApp : Application() {
             redactHeaders = setOf("Authorization", "Cookie")
             retentionPeriod = RetentionPeriod.ONE_DAY
             showNotification = true
+            mockingEnabled = true
             // Names the frames of the "STOMP over WebSocket" demo (StompDemo.kt).
             messageLabelers = listOf(StompLabeler)
 

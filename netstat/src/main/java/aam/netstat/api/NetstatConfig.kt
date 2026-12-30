@@ -98,6 +98,15 @@ public class NetstatConfig internal constructor() {
      */
     public var messageLabelers: List<MessageLabeler> = emptyList()
 
+    /**
+     * Whether the inspector may change traffic, not only show it: rules made on the device that answer
+     * a call themselves, fail it or hold it back. Off by default. Leave it off in any build that
+     * reaches users: the rules are kept between launches.
+     *
+     * Applies to the calls of clients set up with an adapter's `configure`.
+     */
+    public var mockingEnabled: Boolean = false
+
     /** The built-in presets, added with [preset]; read by the list screen. */
     internal var presets: List<NetstatPreset> = emptyList()
         private set

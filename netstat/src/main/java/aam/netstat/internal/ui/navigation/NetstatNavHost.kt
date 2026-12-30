@@ -11,6 +11,8 @@ import aam.netstat.internal.ui.detail.cookies.CookieViewerScreen
 import aam.netstat.internal.ui.detail.tls.CertificateDetailScreen
 import aam.netstat.internal.ui.detail.tls.TlsDetailScreen
 import aam.netstat.internal.ui.list.TransactionListScreen
+import aam.netstat.internal.ui.mock.MockEditorScreen
+import aam.netstat.internal.ui.mock.MocksScreen
 import aam.netstat.internal.ui.theme.NetstatColors
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -77,6 +79,7 @@ internal fun NetstatNavHost(
                 onTransactionClick = { id -> navController.navigate("detail/$id") },
                 onConnectionClick = { id -> navController.navigate("connection/$id") },
                 onFrameClick = { frameId -> navController.navigate("frame/$frameId") },
+                onMocks = { navController.navigate("mocks") },
                 requestClearAll = requestClearAll,
                 onClearAllRequestHandled = onClearAllRequestHandled,
                 launchPreset = launchPreset,
@@ -111,6 +114,28 @@ internal fun NetstatNavHost(
                 onNavigateToBody = { type -> navController.navigate("detail/$id/body/$type") },
                 onNavigateToTls = { navController.navigate("detail/$id/tls") },
                 onNavigateToQueryParams = { navController.navigate("detail/$id/query-params") },
+                onMock = { navController.navigate("mock?from=$id") },
+            )
+        }
+        composable("mocks") {
+            MocksScreen(
+                onBack = { navController.popBackStack() },
+                onOpen = { ruleId -> navController.navigate("mock?rule=$ruleId") },
+                onAdd = { navController.navigate("mock") },
+            )
+        }
+        // An existing rule, a new one filled in from a captured call, or, with neither, an empty one.
+        composable(
+            "mock?rule={rule}&from={from}",
+            arguments = listOf(
+                navArgument("rule") { type = NavType.StringType; nullable = true },
+                navArgument("from") { type = NavType.LongType; defaultValue = 0L },
+            ),
+        ) { backStackEntry ->
+            MockEditorScreen(
+                ruleId = backStackEntry.arguments?.getString("rule"),
+                transactionId = backStackEntry.arguments?.getLong("from")?.takeIf { it != 0L },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(

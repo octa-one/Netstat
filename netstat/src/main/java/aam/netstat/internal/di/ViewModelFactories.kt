@@ -38,3 +38,12 @@ internal fun webSocketFrameDetailFactory(frameId: Long): ViewModelProvider.Facto
         NetstatDelegateImpl.component.webSocketFrameDetailViewModelFactory().create(frameId)
     }
 }
+
+internal fun mocksFactory(): ViewModelProvider.Factory = viewModelFactory {
+    initializer { NetstatDelegateImpl.component.mocksViewModel() }
+}
+
+/** An existing rule, or a new one: filled in from a captured call, or empty when both are null. */
+internal fun mockEditorFactory(ruleId: String?, transactionId: Long?): ViewModelProvider.Factory = viewModelFactory {
+    initializer { NetstatDelegateImpl.component.mockEditorViewModelFactory().create(ruleId, transactionId) }
+}

@@ -3,6 +3,7 @@ package aam.netstat.internal.ui.detail
 import aam.netstat.internal.data.db.GraphQlErrorCapture
 import aam.netstat.internal.data.db.HttpRequestEntity
 import aam.netstat.internal.data.db.HttpResponseEntity
+import aam.netstat.internal.data.MOCK_TAG
 import aam.netstat.internal.data.db.TransactionDetail
 import aam.netstat.internal.data.db.TransactionTimingEntity
 import aam.netstat.internal.di.transactionDetailFactory
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TheaterComedy
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Dns
@@ -132,6 +134,7 @@ internal fun TransactionDetailScreen(
     onNavigateToBody: (type: String) -> Unit = {},
     onNavigateToTls: () -> Unit = {},
     onNavigateToQueryParams: () -> Unit = {},
+    onMock: () -> Unit = {},
     viewModel: TransactionDetailViewModel = viewModel(
         factory = transactionDetailFactory(transactionId),
     ),
@@ -160,6 +163,7 @@ internal fun TransactionDetailScreen(
                 if (curl != null) copy(curl) else snackbar.show("Nothing to copy", showCheck = false)
             }
         },
+        onMock = onMock.takeIf { viewModel.mockingEnabled },
         onDelete = { viewModel.openDialog(DetailDialog.ConfirmDelete) },
         onAddTag = viewModel::addTag,
     )
@@ -201,6 +205,8 @@ private fun DetailScaffold(
     onNavigateToQueryParams: () -> Unit,
     onExport: () -> Unit,
     onCopyCurl: () -> Unit = {},
+    /** Null when the host app did not allow mocking. */
+    onMock: (() -> Unit)? = null,
     onDelete: () -> Unit = {},
     onAddTag: (String) -> Unit = {},
 ) {
@@ -232,6 +238,14 @@ private fun DetailScaffold(
                     icon = Icons.Default.Share,
                     onClick = { dismiss(); onExport() },
                 )
+                if (onMock != null) {
+                    NetstatMenuItem(
+                        text = "Mock this response",
+                        icon = Icons.Default.TheaterComedy,
+                        enabled = detail?.request != null,
+                        onClick = { dismiss(); onMock() },
+                    )
+                }
                 NetstatMenuDivider()
                 NetstatMenuItem(
                     text = "Delete",
@@ -294,6 +308,14 @@ private fun DetailBody(
     val setCookies = sections.setCookies
 
     NetstatCardColumn(modifier = modifier) {
+        if (MOCK_TAG in detail.tags) {
+            StateBanner(
+                tone = BannerTone.Warning,
+                title = "Mocked",
+                subtitle = "A rule on this device answered, failed or delayed this call.",
+                icon = Icons.Default.TheaterComedy,
+            )
+        }
         if (isInterrupted) {
             // Above everything, because it changes how the rest of the screen should be read: a
             // missing header or a body that stops early is the capture ending, not the server.

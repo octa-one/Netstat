@@ -1,6 +1,7 @@
 package aam.netstat.internal.di
 
 import aam.netstat.internal.data.db.NetstatDatabase
+import aam.netstat.internal.mock.MockStore
 import aam.netstat.internal.ui.list.FilterPresets
 import aam.netstat.internal.ui.list.PresetStore
 import aam.netstat.internal.util.NetstatJson
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import java.io.File
 import javax.inject.Singleton
 
 @Module
@@ -46,6 +48,10 @@ internal object NetstatModule {
     @Provides
     @Singleton
     fun providePresetStore(context: Context): PresetStore = FilterPresets(context)
+
+    @Provides
+    @Singleton
+    fun provideMockStore(context: Context): MockStore = MockStore(File(context.filesDir, "netstat_mocks.json"))
 
     @Provides
     fun provideMoshi(): Moshi = NetstatJson.moshi
