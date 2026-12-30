@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GppMaybe
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -100,7 +100,7 @@ private fun CertificateDetailContent(
                 else -> "Chain verified"
             },
             subtitle = chainSummary(certs, chainIndex),
-            icon = if (expired || expiringSoon) Icons.Outlined.GppMaybe else Icons.Outlined.Shield,
+            icon = if (expired || expiringSoon) Icons.Outlined.GppMaybe else Icons.Outlined.VerifiedUser,
         )
 
         NetstatFieldGroupCard("Subject") {

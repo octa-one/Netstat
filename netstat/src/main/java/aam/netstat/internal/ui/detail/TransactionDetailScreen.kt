@@ -76,6 +76,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TheaterComedy
@@ -977,7 +978,11 @@ internal fun SecurityDrillRow(response: HttpResponseEntity, host: String?, onCli
         TlsStatus.Expired -> NetstatColors.Error to NetstatColors.ErrorContainer
     }
     NetstatDrillRow(
-        icon = if (verdict == TlsStatus.Secure) Icons.Default.VerifiedUser else Icons.Default.Warning,
+        icon = when (verdict) {
+            TlsStatus.Secure -> Icons.Default.VerifiedUser
+            TlsStatus.Expiring, TlsStatus.Expired -> Icons.Default.GppMaybe
+            TlsStatus.Weak -> Icons.Default.Warning
+        },
         iconTint = badgeTone.first,
         iconBg = badgeTone.second,
         title = "Security",
