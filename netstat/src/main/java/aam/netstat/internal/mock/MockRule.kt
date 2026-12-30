@@ -61,7 +61,11 @@ internal enum class MockFailure(val id: String, val label: String) {
     companion object {
         fun of(id: String?): MockFailure? = entries.firstOrNull { it.id == id }
 
-        /** The failure that repeats a captured exception, by its class name; null when none does. */
+        /**
+         * The failure that repeats a captured exception, by its class name; null when none does. The
+         * ways a connection goes away under a call (reset, closed early, an HTTP/2 stream reset) count
+         * as one, though an app that catches one of those classes by name can tell them apart.
+         */
         fun like(errorType: String?): MockFailure? = when (errorType) {
             "UnknownHostException" -> NoNetwork
             "SocketTimeoutException", "InterruptedIOException" -> Timeout

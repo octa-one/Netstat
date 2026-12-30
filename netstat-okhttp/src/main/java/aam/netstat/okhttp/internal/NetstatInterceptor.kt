@@ -91,7 +91,7 @@ internal class NetstatInterceptor(
             val endNanos = listener?.responseBodyEndNanos?.takeIf { it != 0L && it >= hopStartNanos }
                 ?: System.nanoTime()
             val durationMs = elapsedMs(startNanos, endNanos)
-            val timings = listener?.snapshot()
+            val timings = listener?.snapshot(transactionTag?.startedAtNanos)
             scope.launchCaptureWrite {
                 // Don't crash the app for logging failures.
                 runSuspendCatching {

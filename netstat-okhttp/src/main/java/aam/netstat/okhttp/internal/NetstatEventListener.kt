@@ -10,29 +10,28 @@ import okhttp3.Protocol
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Correlates an OkHttp [Call] with its live [NetstatEventListener] so the interceptors — which
  * see the [Call] via `chain.call()` — can read the captured timing after `chain.proceed()`.
- * The listener registers itself when the call starts, not when it is created: a call that is never
- * executed would stay here for good. It leaves at `callEnd`/`callFailed`, or when
- * [NetstatErrorInterceptor] is done with it, whichever is first — a response body the app never
- * closes never ends its call.
+ * The listener registers itself when the call starts and leaves at `callEnd`/`callFailed`.
+ *
+ * The keys are weak, since a response body the app never closes never ends its call. An interceptor
+ * must not remove the entry when it is done: an app interceptor above it may proceed again, and that
+ * pass needs the tags and the timing too. A listener must not hold its call, or neither is ever freed.
  */
 internal object CallTimingRegistry {
-    private val listeners = ConcurrentHashMap<Call, NetstatEventListener>()
+    private val listeners: MutableMap<Call, NetstatEventListener> = Collections.synchronizedMap(WeakHashMap())
 
     fun register(call: Call, listener: NetstatEventListener) {
         listeners[call] = listener
     }
 
-    /** Read the current timing for [call] without removing it (removal is the listener's job). */
-    fun peek(call: Call): PhaseTimingResult? = listeners[call]?.snapshot()
-
     /**
-     * The listener itself, for a caller that needs its timing after the call has ended: a body read
-     * after `execute()` returns ends the call inside that read, and [peek] then finds nothing.
+     * Hold the result if its timing is needed after the call has ended: a body read after
+     * `execute()` returns ends the call inside that read, and it is no longer found here.
      */
     fun get(call: Call): NetstatEventListener? = listeners[call]
 
@@ -61,6 +60,7 @@ internal class NetstatEventListener private constructor() : EventListener() {
     @Volatile private var respBodyStart = 0L
     @Volatile private var respBodyEnd = 0L
     @Volatile private var lastPhase: ConnectionPhase? = null
+    @Volatile private var lastPhaseStart = 0L
 
     /** The tags of the thread that started the call; an enqueued one runs on another. */
     @Volatile var callerTags: List<String> = emptyList()
@@ -76,7 +76,7 @@ internal class NetstatEventListener private constructor() : EventListener() {
     val responseBodyEndNanos: Long get() = respBodyEnd
 
     override fun dnsStart(call: Call, domainName: String) {
-        dnsStart = System.nanoTime(); lastPhase = ConnectionPhase.DNS
+        dnsStart = enter(ConnectionPhase.DNS)
     }
 
     override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<java.net.InetAddress>) {
@@ -84,11 +84,11 @@ internal class NetstatEventListener private constructor() : EventListener() {
     }
 
     override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
-        connectStart = System.nanoTime(); lastPhase = ConnectionPhase.TCP
+        connectStart = enter(ConnectionPhase.TCP)
     }
 
     override fun secureConnectStart(call: Call) {
-        secureStart = System.nanoTime(); lastPhase = ConnectionPhase.TLS
+        secureStart = enter(ConnectionPhase.TLS)
     }
 
     override fun secureConnectEnd(call: Call, handshake: Handshake?) {
@@ -100,15 +100,15 @@ internal class NetstatEventListener private constructor() : EventListener() {
     }
 
     override fun requestHeadersStart(call: Call) {
-        reqHeadersStart = System.nanoTime(); lastPhase = ConnectionPhase.REQUEST
+        reqHeadersStart = enter(ConnectionPhase.REQUEST)
     }
 
     override fun responseHeadersStart(call: Call) {
-        respHeadersStart = System.nanoTime(); lastPhase = ConnectionPhase.TTFB
+        respHeadersStart = enter(ConnectionPhase.TTFB)
     }
 
     override fun responseBodyStart(call: Call) {
-        respBodyStart = System.nanoTime(); lastPhase = ConnectionPhase.TRANSFER
+        respBodyStart = enter(ConnectionPhase.TRANSFER)
     }
 
     override fun responseBodyEnd(call: Call, byteCount: Long) {
@@ -123,22 +123,38 @@ internal class NetstatEventListener private constructor() : EventListener() {
         CallTimingRegistry.remove(call)
     }
 
-    fun snapshot(): PhaseTimingResult = PhaseTimingResult(
-        dnsMs = delta(dnsStart, dnsEnd),
-        // TCP connect = start → TLS start (secure) or → connectEnd (cleartext).
-        tcpMs = when {
-            connectStart != 0L && secureStart != 0L -> delta(connectStart, secureStart)
-            connectStart != 0L && connectEnd != 0L -> delta(connectStart, connectEnd)
-            else -> null
-        },
-        tlsMs = delta(secureStart, secureEnd),
-        ttfbMs = delta(reqHeadersStart, respHeadersStart),
-        transferMs = delta(respBodyStart, respBodyEnd),
-        lastPhase = lastPhase,
-    )
+    /**
+     * The phases of the pass that started at [since] ([System.nanoTime]), or of the whole call. A
+     * second pass on the first one's connection has no DNS or connect of its own, and must not show
+     * those of the first.
+     */
+    fun snapshot(since: Long? = null): PhaseTimingResult {
+        fun phase(startNs: Long, endNs: Long): Long? =
+            if (startNs != 0L && endNs != 0L && endNs >= startNs && isSince(startNs, since)) (endNs - startNs) / 1_000_000L else null
+        return PhaseTimingResult(
+            dnsMs = phase(dnsStart, dnsEnd),
+            // TCP connect = start → TLS start (secure) or → connectEnd (cleartext).
+            tcpMs = when {
+                connectStart != 0L && secureStart != 0L -> phase(connectStart, secureStart)
+                connectStart != 0L && connectEnd != 0L -> phase(connectStart, connectEnd)
+                else -> null
+            },
+            tlsMs = phase(secureStart, secureEnd),
+            ttfbMs = phase(reqHeadersStart, respHeadersStart),
+            transferMs = phase(respBodyStart, respBodyEnd),
+            lastPhase = lastPhase?.takeIf { isSince(lastPhaseStart, since) },
+        )
+    }
 
-    private fun delta(startNs: Long, endNs: Long): Long? =
-        if (startNs != 0L && endNs != 0L && endNs >= startNs) (endNs - startNs) / 1_000_000L else null
+    /** Compared by difference, as nanoTime has to be: its origin is arbitrary. */
+    private fun isSince(ns: Long, since: Long?) = since == null || ns - since >= 0
+
+    private fun enter(phase: ConnectionPhase): Long {
+        val now = System.nanoTime()
+        lastPhase = phase
+        lastPhaseStart = now
+        return now
+    }
 
     object Factory : EventListener.Factory {
         override fun create(call: Call): EventListener = NetstatEventListener()

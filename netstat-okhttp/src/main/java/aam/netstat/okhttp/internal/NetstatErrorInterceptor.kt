@@ -33,15 +33,11 @@ internal class NetstatErrorInterceptor(
 
     private val requestCapture = RequestCapture(config, bodyStorage)
 
-    override fun intercept(chain: Interceptor.Chain): Response = try {
-        capture(chain)
-    } finally {
-        // Everyone who needs the listener past this point holds it. The call's own end is no signal
-        // to rely on: a body the app never closes never ends its call.
-        CallTimingRegistry.remove(chain.call())
-    }
-
-    private fun capture(chain: Interceptor.Chain): Response {
+    /**
+     * Runs once per pass: an app interceptor added before this one may proceed twice in one call, to
+     * retry with a fresh token. Each pass is a row of its own, with the call's tags.
+     */
+    override fun intercept(chain: Interceptor.Chain): Response {
         if (NetstatRuntime.isPaused) return chain.proceed(chain.request())
 
         val request = chain.request()
@@ -78,7 +74,7 @@ internal class NetstatErrorInterceptor(
         } catch (e: Throwable) {
             // Not only IOException: an interceptor of the app's that throws ends the call too.
             val durationMs = (System.nanoTime() - startNanos) / 1_000_000L
-            val timings = CallTimingRegistry.peek(chain.call())
+            val timings = CallTimingRegistry.get(chain.call())?.snapshot(startNanos)
             completeWithError(transactionId, netstatRequest, durationMs, e, callerTags, timings)
             throw e
         }
@@ -154,7 +150,7 @@ internal class NetstatErrorInterceptor(
         val contentType = response.header("Content-Type")
         return ResponseBodyTee(bodyStorage, config.maxBodySize).tee(response) { body, error ->
             val durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
-            val timings = listener?.snapshot()
+            val timings = listener?.snapshot(startNanos)
             scope.launchCaptureWrite {
                 // Don't crash the app for logging failures.
                 runSuspendCatching {

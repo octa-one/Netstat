@@ -117,12 +117,13 @@ internal class MockEditorViewModel @AssistedInject constructor(
             val error = detail.transaction.errorType
             val same = MockFailure.like(error)
             val failure = same ?: MockFailure.Dropped
-            val notice = MockNotice(
-                "Not the same failure",
-                "A mock cannot repeat ${error ?: "this error"}. The app would get \"${failure.label}\" instead.",
-            )
+            val lost = buildList {
+                if (same == null) add("A mock cannot repeat ${error ?: "this error"}. The app would get \"${failure.label}\" instead.")
+                val answered = detail.response?.statusCode ?: 0
+                if (answered > 0) add("The server had answered $answered and the body broke off. A mock fails before any answer.")
+            }
             return condition.copy(action = MockAction.Fail, failure = failure) to
-                (if (same == null) listOf(notice) else emptyList())
+                lost.map { MockNotice("Not the same failure", it) }
         }
         val response = detail.response ?: return condition to emptyList()
 

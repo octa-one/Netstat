@@ -78,7 +78,8 @@ public object NetstatOkHttp {
      * A mocked call is answered here, so an application interceptor added *after* this call does not see
      * it. One that has to (it decrypts a body, or refreshes a token on a 401) is added before. A mock
      * made from a captured call answers with the body as it came over the network, which is what an
-     * interceptor added before expects.
+     * interceptor added before expects. If that one proceeds twice, to retry with the new token, each
+     * attempt is a request of its own in the list.
      *
      * A request body is captured by writing it once more ahead of the send, so one that is one-shot,
      * duplex or of unknown length is left out of the capture rather than used up.

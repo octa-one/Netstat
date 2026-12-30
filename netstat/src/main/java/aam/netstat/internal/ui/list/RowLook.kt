@@ -102,8 +102,8 @@ internal fun rowLook(summary: FeedRow, scoped: Boolean): RowLook = when {
             facts = joined(
                 summary.opType.takeIf { summary.opName != null },
                 summary.duration(),
-                // With "MOCKED" ahead of them all three do not fit a narrow phone, and the size of an
-                // answer made up on the device says the least.
+                // With "MOCKED" ahead of them all three do not fit a narrow phone. The size gives way,
+                // whoever answered: the details still say it.
                 summary.responseSizeLabel().takeUnless { summary.mocked },
             ),
         )

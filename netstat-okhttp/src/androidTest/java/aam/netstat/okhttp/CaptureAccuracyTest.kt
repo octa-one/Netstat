@@ -715,6 +715,45 @@ class CaptureAccuracyTest {
     }
 
     @Test
+    fun aRetryByAnInterceptorAboveKeepsTheTagsAndItsOwnTimings() {
+        server.enqueue(MockResponse.Builder().code(401).body("expired").build())
+        server.enqueue(MockResponse.Builder().body("ok").build())
+        // Before configure(), where the docs send one that refreshes a token.
+        val refreshing = OkHttpClient.Builder().addInterceptor { chain ->
+            val first = chain.proceed(chain.request())
+            if (first.code != 401) return@addInterceptor first
+            first.use { it.body.string() }
+            chain.proceed(chain.request().newBuilder().header("Authorization", "fresh").build())
+        }
+        val done = CountDownLatch(1)
+        Netstat.withTags("async") {
+            NetstatOkHttp.configure(refreshing).build()
+                .newCall(Request.Builder().url(server.url("/refresh")).build()).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = done.countDown()
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { it.body.string() }
+                        done.countDown()
+                    }
+                })
+        }
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+
+        val retry = awaitRow("/refresh")
+        val first = retry.id - 1
+        assertEquals(2, rowsAt("/refresh"))
+        assertEquals(200, retry.statusCode)
+        assertEquals("401", column(first, "SELECT statusCode FROM http_responses WHERE transactionId = ?"))
+        fun timing(id: Long, phase: String) =
+            column(id, "SELECT $phase FROM transaction_timings WHERE transactionId = ?")
+        for (id in listOf(first, retry.id)) {
+            assertEquals(setOf("async"), tagsOf(id))
+            assertNotNull("no timing for $id", timing(id, "ttfbMs"))
+        }
+        assertNotNull(timing(first, "tcpMs"))
+        assertNull("the retry reused the connection", timing(retry.id, "tcpMs"))
+    }
+
+    @Test
     fun aCutBodyIsMarkedWithItsRealSize() {
         server.enqueue(MockResponse.Builder().body("x".repeat(200 * 1024)).build())
         client.newCall(Request.Builder().url(server.url("/cut")).build()).execute().use { it.body.string() }
